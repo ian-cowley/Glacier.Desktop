@@ -1,84 +1,43 @@
 ![Glacier.Desktop Banner](assets/banner.jpg)
 
-# 🖥️ Glacier.Desktop
+# Glacier.Desktop
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)](https://dotnet.microsoft.com/)
-[![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
+[![NuGet CI](https://github.com/ian-cowley/Glacier.Desktop/actions/workflows/publish-nuget.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Desktop/actions/workflows/publish-nuget.yml)
 [![NuGet Version](https://img.shields.io/nuget/v/Glacier.Desktop.svg)](https://www.nuget.org/packages/Glacier.Desktop/)
-[![Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-blue)](https://github.com/ian-cowley)
-[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-66fcf1.svg)](https://glaciersoftware.dev/)
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Support-orange.svg?logo=buy-me-a-coffee)](https://buymeacoffee.com/glaciersoftware)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)
+![NativeAOT](https://img.shields.io/badge/NativeAOT-Ready-brightgreen.svg)
 
-> **Native Desktop GUI Engine & Virtualized DataGrid for C# .NET 10 Native AOT**
-
-`Glacier.Desktop` is a retained-mode desktop application engine built natively in 100% pure C# for .NET 10. Expanding upon the decoupled architecture proven by [`Glacier.SpanCoder`](https://github.com/ian-cowley/Glacier.SpanCoder), it delivers sub-15ms Native AOT cold startup, a pure managed `Glacier.Graphics` + integrated native windowing HAL rendering pipeline, SIMD layout calculation passes (`Vector512<float>` / `Vector256<float>`), and virtualized data grids rendering 1,000,000+ rows at 120 FPS.
+`Glacier.Desktop` is a retained-mode desktop UI engine, virtualized data grid, and cross-platform windowing/audio HAL built in pure C# for .NET 10 Native AOT. It renders UI trees via `Glacier.Graphics`, embeds `Glacier.Plot` charts, slices 1,000,000-row `Glacier.Polaris` DataFrames without UI virtualization stutter, and computes flexbox layout passes with AVX-512 / AVX2 Kogge-Stone prefix scans.
 
 ---
 
-## 1. Why Glacier.Desktop? Replacing Python Tkinter & PyQt
+## Install
 
-Desktop GUI development in Python has long suffered from architectural compromises:
+```bash
+dotnet add package Glacier.Desktop
+```
 
-1. **Tkinter's Antiquated Architecture**: Tkinter wraps Tcl/Tk from the 1990s. It lacks modern vector graphics, high-DPI scaling, and responsive layout primitives. Any heavy CPU calculation on the main thread freezes the entire OS window.
-2. **PyQt / PySide Friction**: Wrapping C++ Qt in Python creates large binary bundles (120MB+), licensing complexity (GPL/LGPL), and thread-marshaling bottlenecks.
-3. **Electron Bloat**: Electron incurs 200MB–500MB RAM usage and multi-second launch times.
+Or build and test from source:
 
-**Glacier.Desktop** solves these challenges natively on .NET 10:
-- **Zero C++ Wrapper Dependencies**: Pure C# rendering and native Win32/OS windowing via `Glacier.Graphics` and `Glacier.Desktop`'s integrated windowing HAL.
-- **SIMD Layout Engine**: Measures and arranges thousands of layout nodes in **< 1 millisecond** using `Vector256<float>` Kogge-Stone prefix scans.
-- **Sub-15ms Cold Launch**: Full `<IsAotCompatible>true</IsAotCompatible>` compliance for instantaneous Native AOT startup.
-- **Minimal Footprint**: Operates with a baseline memory footprint of **~14 MB**.
+```bash
+git clone https://github.com/ian-cowley/Glacier.Desktop.git
+cd Glacier.Desktop
+dotnet test Glacier.Desktop.slnx -c Release
+```
 
 ---
 
-## 🖼️ Visual Gallery: Real Rendered Desktop Dashboard & Virtual Grid
+## Visual Gallery
 
-The figures below are generated directly from the `Glacier.Desktop.Sample` application:
-
-| Enterprise Analytics Dashboard Overview | 1,000,000-Row Virtualized DataGrid |
+| Enterprise Analytics Dashboard | 1,000,000-Row Virtualized DataGrid |
 | :---: | :---: |
 | ![Glacier Desktop Overview](docs/images/demo_desktop_overview.png) | ![Virtualized Scrolled DataGrid](docs/images/demo_desktop_scrolled_grid.png) |
-| *Native desktop window with MenuBar, FlexRow toolbar, real-time Glacier.Plot chart, and VirtualDataGrid* | *Smooth 120 FPS scrolling through 1,000,000 Polaris DataFrame rows with live row selection* |
+| *Retained-mode window with MenuBar, FlexRow toolbar, PlotCanvas, and VirtualDataGrid* | *Viewport scrolling through 1,000,000 Polaris DataFrame rows with row selection* |
 
 ---
 
-## 2. Desktop Architecture
-
-```
-                         Glacier.Desktop Architecture
-┌────────────────────────────────────────────────────────┐
-│ UI Shell (Windowing, Input Events, Canvas Rendering)   │
-│ - Retained-Mode Visual Tree (VisualNode)               │
-│ - SIMD Layout Pass (Measure / Arrange)                 │
-│ - Glacier.Graphics + Integrated Windowing Presentation    │
-└──────────────────────────┬─────────────────────────────┘
-                           │ Zero-Copy Columnar Spans / Channels
-                           ▼
-┌────────────────────────────────────────────────────────┐
-│ High-Performance Engine Subsystems                     │
-│ - Glacier.Polaris DataFrames (Interactive Grids)       │
-│ - Glacier.Plot Visualizer (Real-time charts)           │
-│ - Worker Channels (System.Threading.Channels)          │
-└────────────────────────────────────────────────────────┘
-```
-
-### SIMD-Accelerated Layout Engine
-`Glacier.Desktop` flattens layout bounds into contiguous primitive structs (`LayoutBox`), calculating flexbox and grid allocations using SIMD vector instructions:
-```csharp
-[StructLayout(LayoutKind.Sequential, Pack = 1)]
-public struct LayoutBox
-{
-    public float DesiredWidth;
-    public float DesiredHeight;
-    public float ActualX;
-    public float ActualY;
-}
-```
-
----
-
-## 3. Quickstart API
+## Quick Start
 
 ```csharp
 using Glacier.Desktop.Grids;
@@ -88,19 +47,15 @@ using Glacier.Desktop.Windowing;
 using Glacier.Plot.Figures;
 using Glacier.Plot.Interop;
 
-// 1. Generate or load a 1,000,000-row Glacier.Polaris columnar DataFrame
 var df = PolarisGridBridge.CreateSyntheticBenchmarkFrame(1_000_000);
 
-// 2. Build a live Glacier.Plot figure
 var figure = new Figure { Title = "Live Telemetry" };
 figure.PlotLine(df.Columns[0], df.Columns[1], label: "Signal");
 
-// 3. Construct the retained-mode visual tree
 var root = new DockPanel();
 root.Add(new PlotCanvas(figure) { Height = 300f }, DockPosition.Bottom);
 root.Add(new VirtualDataGrid { SourceDataFrame = df }, DockPosition.Fill);
 
-// 4. Render headlessly or attach to a native OS window (Win32Window / GlacierWindow)
 using var window = new GlacierWindow("Glacier Analytics Console", 1400, 900)
 {
     RootVisual = root
@@ -111,43 +66,50 @@ window.Step(1f / 120f);
 
 ---
 
-## 4. Ecosystem Cross-References
+## What You Can Do
 
-- **[Glacier Ecosystem Website](https://glaciersoftware.dev/)**: Unified .NET 10 high-performance architecture overview.
-- **[Glacier.SpanCoder](https://github.com/ian-cowley/Glacier.SpanCoder)**: Out-of-process IDE and developer tooling suite.
-- **[Glacier.Graphics](https://github.com/ian-cowley/Glacier.Graphics)**: Pure C# 2D vector, text, and raster engine.
-- **Integrated Windowing & Audio HAL**: Native Win32/OS windowing, D3D12/Vulkan/Software swapchains, input routing, and sub-3ms audio built directly into `Glacier.Desktop`.
-- **[Glacier.Plot](https://github.com/ian-cowley/Glacier.Plot)**: High-speed scientific charting controls integrated into `PlotCanvas`.
-- **[Glacier.Polaris](https://github.com/ian-cowley/Glacier.Polaris)**: Columnar DataFrame engine powering 120 FPS `VirtualDataGrid` views.
+- **SIMD Kogge-Stone Layout (`LayoutKernels`):** Measure and arrange large sibling container rows in Structure-of-Arrays (`ArrangeHorizontalRowSoA`) or `LayoutBox` spans using AVX-512F and AVX2 parallel prefix scans.
+- **1M-Row Virtual DataGrid & Charts:** Bind `Glacier.Polaris.DataFrame` tables directly to `VirtualDataGrid` via `PolarisGridBridge` and embed interactive `Glacier.Plot` figures with `PlotCanvas`.
+- **Retained-Mode Controls & Containers:** Compose interfaces with `DockPanel`, `FlexRow`, `FlexColumn`, `Panel`, `MenuBar`, `StatusBar`, `DesktopButton`, and `TextBlock`.
+- **Windowing, Input & Low-Latency Audio HAL:** Present frames through `GlacierWindow` / `HeadlessWindowRenderer` / `GlacierGraphicsRenderer`, poll keyboard/mouse/gamepad via `InputPoller`, and stream audio via `AudioFactory` (`WASAPI`, `ALSA`, `CoreAudio`, or `SimulatedAudioDevice`).
 
 ---
 
-## 🆕 What's New in v1.1.0
+## Platform & Compatibility
 
-- **SIMD RGBA-to-BGRA Win32 GDI Presentation** — `Win32Window` converts `LinearFramebuffer` RGBA scanlines to Win32 `BI_RGB` BGRA order via `Vector128.Shuffle` (`PSHUFB` / `TBL`), eliminating red/blue channel inversion on Windows GDI blits and properly releasing native `HWND` handles on disposal.
-- **Swapchain-Backed `GlacierGraphicsRenderer` & Unified `HeadlessWindowRenderer`** — `GlacierGraphicsRenderer` supports direct `ISwapchain` backbuffer presentation, while `HeadlessWindowRenderer` delegates to `GlacierGraphicsRenderer` with zero duplicate rendering logic.
-- **Nested `VirtualDataGrid` Mouse-Wheel Routing** — `GlacierWindow` routes native wheel events via hit-testing and container traversal.
-- **Upgraded to `Glacier.Graphics 1.2.x`, `Glacier.Plot 1.2.x`, and `Glacier.Polaris 1.2.x`** with full `<IsAotCompatible>true</IsAotCompatible>` and zero transitive vulnerabilities.
-
----
-
-## Credits
-
-Developed by Ian Cowley and Antigravity (Google DeepMind).
+- **Runtime:** .NET 10 (`net10.0`), `IsAotCompatible=true`.
+- **Native Interop:** All OS bindings (Win32/GDI, X11, ObjC/Metal, DXGI/D3D12, CoreAudio, ALSA, WASAPI) use source-generated `[LibraryImport]` P/Invokes for Native AOT trimming.
+- **Cross-Platform:** Core library, headless renderer, and simulated audio run cleanly across Windows and Linux CI runners.
 
 ---
 
-## License
+## Benchmarks
 
-Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Ian Cowley.
+Measured in `Release` on Windows 11 with an AMD Ryzen AI 9 HX 370 (AVX-512). Reproduce with `dotnet run --project benchmarks/Glacier.Desktop.Benchmarks/Glacier.Desktop.Benchmarks.csproj -c Release -- --standalone`:
+
+| Workload | Scope | Measured Result | Speedup / Frame Rate |
+| :--- | :--- | ---: | ---: |
+| Scalar Row Arrange | 10,000 `LayoutBox` elements | 6.217 us (`1,608.49 M boxes/s`) | 1.00x |
+| AVX-512 AoS Row Arrange | 10,000 `LayoutBox` elements | 8.720 us (`1,146.80 M boxes/s`) | 0.71x vs Scalar |
+| AVX-512 SoA Row Arrange | 10,000 width floats (`ArrangeHorizontalRowSoA`) | 2.060 us (`4,855.21 M boxes/s`) | 3.02x vs Scalar |
+| `VirtualDataGrid` Render | 1,000,000 Polaris rows, `1280x800` viewport | 1.840 ms/frame | 543.6 FPS |
+| Full Visual Tree Step | `GlacierWindow.Step` (`1280x800` UI + render) | 6.706 ms/frame | 149.1 FPS |
+
+See [the full benchmark suite](docs/benchmarks.md) for BenchmarkDotNet instructions and workstation specs.
 
 ---
 
-## ❄️ Glacier Ecosystem & Support
+## Documentation
 
-Part of the **[Glacier Ecosystem](https://glaciersoftware.dev/)** — high-performance, zero-allocation developer tooling and data engines natively built for modern C# and .NET 10.
+- [User Manual](docs/manual.md) — Visual tree containers, controls, `VirtualDataGrid`, `PlotCanvas`, windowing, input, and audio HAL
+- [Architecture](docs/architecture.md) — Kogge-Stone SIMD prefix scans, `Vector128.Shuffle` RGBA->BGRA GDI blit, and swapchain abstraction
+- [Benchmarks](docs/benchmarks.md) — Workstation specs and reproducible Release benchmarks
+- [Changelog](CHANGELOG.md) — Release history (`v1.2.3`)
 
-* 🌐 **Website & Documentation**: [glaciersoftware.dev](https://glaciersoftware.dev/)
-* ☕ **Buy Me a Coffee**: [buymeacoffee.com/glaciersoftware](https://buymeacoffee.com/glaciersoftware)
-* ❤️ **GitHub Sponsors**: [github.com/sponsors/ian-cowley](https://github.com/sponsors/ian-cowley)
-* 🐙 **All Repositories**: [github.com/ian-cowley](https://github.com/ian-cowley)
+---
+
+## License & Credits
+
+Licensed under the [MIT License](LICENSE).
+
+Developed by Ian Cowley, Antigravity (Google DeepMind) and Claude.

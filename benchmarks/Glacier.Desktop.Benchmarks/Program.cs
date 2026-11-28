@@ -92,6 +92,32 @@ public class Program
         Console.WriteLine($"Scalar Baseline: {scalarUs:F3} μs / 10k boxes ({scalarOps / 1e6:F2} M boxes/sec)");
         Console.WriteLine($"AVX-512 AoS:     {aosUs:F3} μs / 10k boxes ({aosOps / 1e6:F2} M boxes/sec) - {scalarUs / aosUs:F2}x vs Scalar");
         Console.WriteLine($"AVX-512 SoA:     {soaUs:F3} μs / 10k boxes ({soaOps / 1e6:F2} M boxes/sec) - {scalarUs / soaUs:F2}x vs Scalar, {aosUs / soaUs:F2}x vs AoS");
+
+        // 4. VirtualDataGrid (1M rows) & Full Visual Tree Render
+        var bench = new DesktopBenchmarks();
+        bench.Setup();
+        try
+        {
+            for (int w = 0; w < 50; w++) bench.Benchmark_VirtualGrid_Render();
+            const int gridFrames = 500;
+            var swGrid = System.Diagnostics.Stopwatch.StartNew();
+            for (int f = 0; f < gridFrames; f++) bench.Benchmark_VirtualGrid_Render();
+            swGrid.Stop();
+            double gridMs = swGrid.Elapsed.TotalMilliseconds / gridFrames;
+            Console.WriteLine($"VirtualDataGrid (1M rows, 1280x800): {gridMs:F3} ms/frame ({gridFrames / swGrid.Elapsed.TotalSeconds:F1} FPS)");
+
+            for (int w = 0; w < 50; w++) bench.Benchmark_VisualTree_Frame();
+            const int treeFrames = 500;
+            var swTree = System.Diagnostics.Stopwatch.StartNew();
+            for (int f = 0; f < treeFrames; f++) bench.Benchmark_VisualTree_Frame();
+            swTree.Stop();
+            double treeMs = swTree.Elapsed.TotalMilliseconds / treeFrames;
+            Console.WriteLine($"Full Visual Tree Step (1280x800):    {treeMs:F3} ms/frame ({treeFrames / swTree.Elapsed.TotalSeconds:F1} FPS)");
+        }
+        finally
+        {
+            bench.Cleanup();
+        }
     }
 }
 
