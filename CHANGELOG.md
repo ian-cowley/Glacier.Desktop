@@ -2,6 +2,10 @@
 
 All notable changes to `Glacier.Desktop` are documented here.
 
+## v1.2.5
+
+- Aligned `Glacier.Plot` (`1.2.4`) package dependency.
+
 ## v1.2.4
 
 - Aligned `Glacier.Plot` (`1.2.3`) and `Glacier.Polaris` (`1.2.7`) package dependencies.
