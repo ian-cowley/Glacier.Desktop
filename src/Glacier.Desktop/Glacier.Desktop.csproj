@@ -14,8 +14,8 @@
 
     <!-- NuGet Package Properties -->
     <PackageId>Glacier.Desktop</PackageId>
-    <Version>1.2.5</Version>
-    <PackageReleaseNotes>v1.2.5: Aligned Glacier.Plot 1.2.4 dependency.</PackageReleaseNotes>
+    <Version>1.2.6</Version>
+    <PackageReleaseNotes>v1.2.6: Aligned Glacier.Plot 1.2.5 dependency.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier High-Performance Ecosystem</Company>
     <Description>Hardware-accelerated native desktop GUI engine, cross-platform windowing/audio HAL, and virtualized data grid for .NET 10 Native AOT. Sub-15ms cold startup, SIMD Kogge-Stone layout calculations, Glacier.Graphics integration, and 1,000,000+ row virtual grids at 120 FPS.</Description>
