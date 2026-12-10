@@ -165,7 +165,7 @@ public static class Program
 
         var mHelp = menuBar.AddMenu("Help");
         mHelp.Add("Glacier Architecture", () => {
-            statusBar.Status = "Glacier: 9-Pillar High-Performance C# .NET 10 Ecosystem replacing Python stack";
+            statusBar.Status = "Glacier Software: Pure C# .NET 10+ Multi-Pillar Runtime replacing legacy Python stacks";
         });
         mHelp.Add("About Glacier.Desktop", () => {
             statusBar.Status = "Glacier.Desktop v1.0 | Pure C# Win32 GDI | Glacier.Graphics | Sub-15ms cold start | 120 FPS";
@@ -208,7 +208,7 @@ public static class Program
         rootDock.Add(mainSplit, DockPosition.Fill);
 
         // 4. Open Native Win32 Window on Screen
-        using var win32 = new Win32Window("Glacier.Desktop Enterprise Dashboard (.NET 10)", width, height, rootDock);
+        using var win32 = new Win32Window("Glacier.Desktop Enterprise Dashboard (.NET 10+)", width, height, rootDock);
         win32Instance = win32;
 
         // Smooth mouse wheel scrolling

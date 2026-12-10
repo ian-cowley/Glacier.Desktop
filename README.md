@@ -4,11 +4,12 @@
 
 [![NuGet CI](https://github.com/ian-cowley/Glacier.Desktop/actions/workflows/publish-nuget.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Desktop/actions/workflows/publish-nuget.yml)
 [![NuGet Version](https://img.shields.io/nuget/v/Glacier.Desktop.svg)](https://www.nuget.org/packages/Glacier.Desktop/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
+![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)
 ![NativeAOT](https://img.shields.io/badge/NativeAOT-Ready-brightgreen.svg)
+[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
 
-`Glacier.Desktop` is a retained-mode desktop UI engine, virtualized data grid, and cross-platform windowing/audio HAL built in pure C# for .NET 10 Native AOT. It renders UI trees via `Glacier.Graphics`, embeds `Glacier.Plot` charts, slices 1,000,000-row `Glacier.Polaris` DataFrames without UI virtualization stutter, and computes flexbox layout passes with AVX-512 / AVX2 Kogge-Stone prefix scans.
+`Glacier.Desktop` is a retained-mode desktop UI engine, virtualized data grid, and cross-platform windowing/audio HAL built in pure C# for .NET 10+ Native AOT. It renders UI trees via `Glacier.Graphics`, embeds `Glacier.Plot` charts, slices 1,000,000-row `Glacier.Polaris` DataFrames without UI virtualization stutter, and computes flexbox layout passes with AVX-512 / AVX2 Kogge-Stone prefix scans.
 
 ---
 
