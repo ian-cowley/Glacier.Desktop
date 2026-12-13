@@ -5,40 +5,26 @@
 [![NuGet CI](https://github.com/ian-cowley/Glacier.Desktop/actions/workflows/publish-nuget.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Desktop/actions/workflows/publish-nuget.yml)
 [![NuGet Version](https://img.shields.io/nuget/v/Glacier.Desktop.svg)](https://www.nuget.org/packages/Glacier.Desktop/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
-![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)
-![NativeAOT](https://img.shields.io/badge/NativeAOT-Ready-brightgreen.svg)
+[![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
+[![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
 [![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
+[![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-0891b2.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-`Glacier.Desktop` is a retained-mode desktop UI engine, virtualized data grid, and cross-platform windowing/audio HAL built in pure C# for .NET 10+ Native AOT. It renders UI trees via `Glacier.Graphics`, embeds `Glacier.Plot` charts, slices 1,000,000-row `Glacier.Polaris` DataFrames without UI virtualization stutter, and computes flexbox layout passes with AVX-512 / AVX2 Kogge-Stone prefix scans.
+`Glacier.Desktop` is a retained-mode desktop UI engine, 1,000,000-row virtualized data grid, and cross-platform windowing and audio HAL built in pure C# for `.NET 10+` Native AOT.
 
----
+It arranges visual trees with AVX-512/AVX2 Kogge-Stone prefix scans (`LayoutKernels`), renders UI frames through `Glacier.Graphics`, embeds `Glacier.Plot` figures, and binds OS bindings across Win32, X11, Metal, WASAPI, ALSA, and CoreAudio using source-generated `[LibraryImport]` P/Invokes.
 
-## Install
-
-```bash
-dotnet add package Glacier.Desktop
-```
-
-Or build and test from source:
-
-```bash
-git clone https://github.com/ian-cowley/Glacier.Desktop.git
-cd Glacier.Desktop
-dotnet test Glacier.Desktop.slnx -c Release
-```
-
----
-
-## Visual Gallery
+![Glacier.Desktop Overview](assets/overview.jpg)
 
 | Enterprise Analytics Dashboard | 1,000,000-Row Virtualized DataGrid |
 | :---: | :---: |
 | ![Glacier Desktop Overview](docs/images/demo_desktop_overview.png) | ![Virtualized Scrolled DataGrid](docs/images/demo_desktop_scrolled_grid.png) |
-| *Retained-mode window with MenuBar, FlexRow toolbar, PlotCanvas, and VirtualDataGrid* | *Viewport scrolling through 1,000,000 Polaris DataFrame rows with row selection* |
-
----
 
 ## Quick Start
+
+```powershell
+dotnet add package Glacier.Desktop
+```
 
 ```csharp
 using Glacier.Desktop.Grids;
@@ -57,60 +43,54 @@ var root = new DockPanel();
 root.Add(new PlotCanvas(figure) { Height = 300f }, DockPosition.Bottom);
 root.Add(new VirtualDataGrid { SourceDataFrame = df }, DockPosition.Fill);
 
-using var window = new GlacierWindow("Glacier Analytics Console", 1400, 900)
-{
-    RootVisual = root
-};
+using var window = new GlacierWindow("Glacier Analytics Console", 1400, 900) { RootVisual = root };
 window.Show();
 window.Step(1f / 120f);
 ```
 
----
+## Key Capabilities
 
-## What You Can Do
-
-- **SIMD Kogge-Stone Layout (`LayoutKernels`):** Measure and arrange large sibling container rows in Structure-of-Arrays (`ArrangeHorizontalRowSoA`) or `LayoutBox` spans using AVX-512F and AVX2 parallel prefix scans.
-- **1M-Row Virtual DataGrid & Charts:** Bind `Glacier.Polaris.DataFrame` tables directly to `VirtualDataGrid` via `PolarisGridBridge` and embed interactive `Glacier.Plot` figures with `PlotCanvas`.
-- **Retained-Mode Controls & Containers:** Compose interfaces with `DockPanel`, `FlexRow`, `FlexColumn`, `Panel`, `MenuBar`, `StatusBar`, `DesktopButton`, and `TextBlock`.
-- **Windowing, Input & Low-Latency Audio HAL:** Present frames through `GlacierWindow` / `HeadlessWindowRenderer` / `GlacierGraphicsRenderer`, poll keyboard/mouse/gamepad via `InputPoller`, and stream audio via `AudioFactory` (`WASAPI`, `ALSA`, `CoreAudio`, or `SimulatedAudioDevice`).
-
----
-
-## Platform & Compatibility
-
-- **Runtime:** .NET 10 (`net10.0`), `IsAotCompatible=true`.
-- **Native Interop:** All OS bindings (Win32/GDI, X11, ObjC/Metal, DXGI/D3D12, CoreAudio, ALSA, WASAPI) use source-generated `[LibraryImport]` P/Invokes for Native AOT trimming.
-- **Cross-Platform:** Core library, headless renderer, and simulated audio run cleanly across Windows and Linux CI runners.
-
----
+| Area | Core Types | Engineering Edge |
+| :--- | :--- | :--- |
+| **SIMD Layout** | `LayoutKernels`, `ArrangeHorizontalRowSoA`, `LayoutBox` | `O(log2 N)` AVX-512F / AVX2 Kogge-Stone parallel prefix scans (`3.02x` over scalar) |
+| **1M-Row Grids & Plots** | `VirtualDataGrid`, `PolarisGridBridge`, `PlotCanvas` | Reads visible `VirtualRowSpan` slices without cloning `DataFrame` columns |
+| **Controls & Containers** | `DockPanel`, `FlexRow`, `FlexColumn`, `MenuBar`, `StatusBar`, `DesktopButton` | Retained-mode `VisualNode` tree with nested wheel hit-testing |
+| **Windowing & Audio HAL** | `GlacierWindow`, `HeadlessWindowRenderer`, `InputPoller`, `AudioFactory` | Source-generated `[LibraryImport]` bindings (`WASAPI`, `ALSA`, `CoreAudio`, headless fallback) |
 
 ## Benchmarks
 
-Measured in `Release` on Windows 11 with an AMD Ryzen AI 9 HX 370 (AVX-512). Reproduce with `dotnet run --project benchmarks/Glacier.Desktop.Benchmarks/Glacier.Desktop.Benchmarks.csproj -c Release -- --standalone`:
+Measured in `Release` on Windows 11 (`AMD Ryzen AI 9 HX 370`, AVX-512) via `Glacier.Desktop.Benchmarks --standalone`:
 
-| Workload | Scope | Measured Result | Speedup / Frame Rate |
+| Workload | Scope | Measured Result | Speedup / FPS |
 | :--- | :--- | ---: | ---: |
-| Scalar Row Arrange | 10,000 `LayoutBox` elements | 6.217 us (`1,608.49 M boxes/s`) | 1.00x |
-| AVX-512 AoS Row Arrange | 10,000 `LayoutBox` elements | 8.720 us (`1,146.80 M boxes/s`) | 0.71x vs Scalar |
-| AVX-512 SoA Row Arrange | 10,000 width floats (`ArrangeHorizontalRowSoA`) | 2.060 us (`4,855.21 M boxes/s`) | 3.02x vs Scalar |
-| `VirtualDataGrid` Render | 1,000,000 Polaris rows, `1280x800` viewport | 1.840 ms/frame | 543.6 FPS |
-| Full Visual Tree Step | `GlacierWindow.Step` (`1280x800` UI + render) | 6.706 ms/frame | 149.1 FPS |
+| Scalar Row Arrange | 10,000 `LayoutBox` elements | 6.217 us | 1.00x |
+| AVX-512 SoA Row Arrange | 10,000 width floats (`ArrangeHorizontalRowSoA`) | 2.060 us | 3.02x vs Scalar |
+| `VirtualDataGrid` Render | 1M Polaris rows, `1280x800` viewport | 1.840 ms/frame | 543.6 FPS |
+| Full Visual Tree Step | `GlacierWindow.Step` (`1280x800`) | 6.706 ms/frame | 149.1 FPS |
 
-See [the full benchmark suite](docs/benchmarks.md) for BenchmarkDotNet instructions and workstation specs.
+## Go Deeper
 
----
+- [Tutorial 01: Getting Started](docs/tutorials/01_getting_started.md) — run the sample app in headless or interactive mode and build a grid window
+- [User Manual](docs/manual.md) — containers, controls, `VirtualDataGrid`, `PlotCanvas`, windowing, input, and audio HAL
+- [Architecture](docs/architecture.md) — Kogge-Stone SIMD prefix scans, `Vector128.Shuffle` RGBA->BGRA blit, and swapchains
+- [Benchmarks](docs/benchmarks.md) and [Changelog](CHANGELOG.md) — workstation specs and release history (`v1.2.6`)
+- [Sample Application](samples/Glacier.Desktop.Sample/Program.cs) — runnable 1M-row dashboard (`--headless` supported)
 
-## Documentation
+## Part of the Glacier Ecosystem
 
-- [User Manual](docs/manual.md) — Visual tree containers, controls, `VirtualDataGrid`, `PlotCanvas`, windowing, input, and audio HAL
-- [Architecture](docs/architecture.md) — Kogge-Stone SIMD prefix scans, `Vector128.Shuffle` RGBA->BGRA GDI blit, and swapchain abstraction
-- [Benchmarks](docs/benchmarks.md) — Workstation specs and reproducible Release benchmarks
-- [Changelog](CHANGELOG.md) — Release history (`v1.2.3`)
+`Glacier.Desktop` connects native windowing and UI layout directly to the [Glacier Ecosystem](https://github.com/ian-cowley/Glacier.Ecosystem):
 
----
+- [Glacier.Graphics](https://github.com/ian-cowley/Glacier.Graphics) — pure managed vector rasterizer driving `GlacierGraphicsRenderer`
+- [Glacier.Plot](https://github.com/ian-cowley/Glacier.Plot) — high-density figures hosted inside `PlotCanvas`
+- [Glacier.Polaris](https://github.com/ian-cowley/Glacier.Polaris) — columnar `DataFrame` backend for `VirtualDataGrid`
+- [Glacier.Game](https://github.com/ian-cowley/Glacier.Game) — builds its fixed-step game loop and audio mixer on `Glacier.Desktop`
 
-## License & Credits
+## Credits & Support
 
-Licensed under the [MIT License](LICENSE).
+Created by **Ian Cowley** — **[Glacier Software](https://glaciersoftware.dev/)** · MIT License ([LICENSE](LICENSE))  
+Developed with Antigravity (Google DeepMind) and Claude.
 
-Developed by Ian Cowley, Antigravity (Google DeepMind) and Claude.
+- **Website & Docs:** [glaciersoftware.dev](https://glaciersoftware.dev/)
+- **All Repositories:** [github.com/ian-cowley](https://github.com/ian-cowley)
+- **GitHub Sponsors:** [github.com/sponsors/ian-cowley](https://github.com/sponsors/ian-cowley)
+- **Buy Me a Coffee:** [buymeacoffee.com/glaciersoftware](https://buymeacoffee.com/glaciersoftware)
