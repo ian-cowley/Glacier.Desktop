@@ -6,23 +6,29 @@ using Glacier.Desktop.UI;
 using Glacier.Graphics;
 using Glacier.Graphics.Codecs.Png;
 using Glacier.Graphics.Raster;
-using Glacier.Graphics.Vector;
 using Glacier.Desktop.Windowing.Platform;
 
 /// <summary>
-/// Software window renderer backed by Glacier.Graphics and optional swapchain presentation.
-/// Pure managed C# .NET 10 execution with zero third-party native binary dependencies.
+/// Unified window renderer backed by <see cref="Glacier.Graphics"/> and optional <see cref="ISwapchain"/> / <see cref="IGpuSwapchain"/> presentation.
+/// Supports logical DIP -> physical pixel <see cref="DpiScale"/> sizing and dirty-subtree skip optimization.
 /// </summary>
 public sealed unsafe class GlacierGraphicsRenderer : IWindowRenderer
 {
-    private readonly LinearFramebuffer _framebuffer;
-    private readonly CpuGraphicsCanvas _canvas;
+    private LinearFramebuffer _framebuffer;
+    private CpuGraphicsCanvas _canvas;
     private readonly ISwapchain? _swapchain;
     private readonly bool _ownsSwapchain;
+    private float _dpiScale = 1.0f;
     private bool _disposed;
 
-    public int Width { get; }
-    public int Height { get; }
+    public int Width { get; private set; }
+    public int Height { get; private set; }
+    public float DpiScale
+    {
+        get => _dpiScale;
+        set => _dpiScale = Math.Clamp(value, 0.5f, 4.0f);
+    }
+
     public long RenderedFrameCount { get; private set; }
     public LinearFramebuffer Framebuffer => _framebuffer;
     public IGraphicsCanvas Canvas => _canvas;
@@ -30,12 +36,32 @@ public sealed unsafe class GlacierGraphicsRenderer : IWindowRenderer
 
     public GlacierGraphicsRenderer(int width = 1280, int height = 800, ISwapchain? swapchain = null, bool ownsSwapchain = false)
     {
-        Width = width;
-        Height = height;
-        _framebuffer = new LinearFramebuffer(width, height);
+        Width = Math.Max(1, width);
+        Height = Math.Max(1, height);
+        _framebuffer = new LinearFramebuffer(Width, Height);
         _canvas = new CpuGraphicsCanvas(_framebuffer);
         _swapchain = swapchain;
         _ownsSwapchain = ownsSwapchain;
+        if (swapchain is IGpuSwapchain gpu)
+        {
+            _dpiScale = gpu.DpiScale;
+        }
+    }
+
+    public void Resize(int width, int height)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        int w = Math.Max(1, width);
+        int h = Math.Max(1, height);
+        if (w == Width && h == Height) return;
+
+        _canvas.Dispose();
+        _framebuffer.Dispose();
+        Width = w;
+        Height = h;
+        _framebuffer = new LinearFramebuffer(w, h);
+        _canvas = new CpuGraphicsCanvas(_framebuffer);
+        _swapchain?.Resize(w, h);
     }
 
     public void BeginFrame()
@@ -51,6 +77,12 @@ public sealed unsafe class GlacierGraphicsRenderer : IWindowRenderer
         root.Arrange(new LayoutBox(width, height, 0f, 0f));
         root.Render(_canvas);
         RenderedFrameCount++;
+    }
+
+    public void RenderTree(VisualNode root, PopupOverlayHost? overlayHost, float width, float height)
+    {
+        RenderTree(root, width, height);
+        overlayHost?.Render(_canvas, width, height);
     }
 
     public void EndFrame()
@@ -88,9 +120,6 @@ public sealed unsafe class GlacierGraphicsRenderer : IWindowRenderer
     }
 }
 
-/// <summary>
-/// Window factory bridging Glacier.Desktop UI with <see cref="WindowFactory"/> platform windows.
-/// </summary>
 public static class GlacierDesktopWindowFactory
 {
     public static IWindow CreateManagedWindow(string title = "Glacier Desktop", int width = 1280, int height = 800)

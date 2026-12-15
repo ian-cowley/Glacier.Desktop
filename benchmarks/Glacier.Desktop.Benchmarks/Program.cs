@@ -6,10 +6,13 @@ using BenchmarkDotNet.Running;
 using Glacier.Desktop.Grids;
 using Glacier.Desktop.Interop;
 using Glacier.Desktop.Layout;
+using Glacier.Desktop.Text;
 using Glacier.Desktop.UI;
 using Glacier.Desktop.UI.Containers;
 using Glacier.Desktop.UI.Controls;
 using Glacier.Desktop.Windowing;
+using Glacier.Desktop.Windowing.Platform.Win32;
+using Glacier.Desktop.Windowing.Swapchain.D3D12;
 using Glacier.Polaris;
 using Glacier.Graphics;
 using Glacier.Graphics.Raster;
@@ -113,6 +116,115 @@ public class Program
             swTree.Stop();
             double treeMs = swTree.Elapsed.TotalMilliseconds / treeFrames;
             Console.WriteLine($"Full Visual Tree Step (1280x800):    {treeMs:F3} ms/frame ({treeFrames / swTree.Elapsed.TotalSeconds:F1} FPS)");
+
+            // 5. v2.0.0: FlexLayoutEngine 1,000-node Wrap/Grow (cold solver + cached)
+            var flexRoot = new FlexRow(spacing: 4f) { Width = 1200f, Height = 900f };
+            flexRoot.LayoutStyle.FlexWrap = FlexWrap.Wrap;
+            flexRoot.LayoutStyle.RowGap = 4f;
+            for (int i = 0; i < 1000; i++)
+            {
+                var item = new Panel { Width = 40f + (i % 5) * 10f, Height = 24f };
+                item.LayoutStyle.FlexGrow = (i % 3) + 1;
+                flexRoot.Add(item);
+            }
+            for (int w = 0; w < 20; w++)
+            {
+                flexRoot.Measure(1200f + (w & 1), 900f);
+                flexRoot.Arrange(new LayoutBox(1200f + (w & 1), 900f, 0f, 0f));
+            }
+            const int flexIters = 2000;
+            var swFlexCold = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < flexIters; i++)
+            {
+                float w = 1200f + (i & 1);
+                flexRoot.Measure(w, 900f);
+                flexRoot.Arrange(new LayoutBox(w, 900f, 0f, 0f));
+            }
+            swFlexCold.Stop();
+            double flexColdUs = swFlexCold.Elapsed.TotalMicroseconds / flexIters;
+
+            flexRoot.Measure(1200f, 900f);
+            flexRoot.Arrange(new LayoutBox(1200f, 900f, 0f, 0f));
+            long cachedBytesBefore = GC.GetAllocatedBytesForCurrentThread();
+            long cachedT0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int i = 0; i < flexIters; i++)
+            {
+                flexRoot.Measure(1200f, 900f);
+                flexRoot.Arrange(new LayoutBox(1200f, 900f, 0f, 0f));
+            }
+            double cachedElapsedSec = System.Diagnostics.Stopwatch.GetElapsedTime(cachedT0).TotalMicroseconds;
+            long cachedBytes = GC.GetAllocatedBytesForCurrentThread() - cachedBytesBefore;
+            double flexCachedUs = cachedElapsedSec / flexIters;
+            Console.WriteLine($"FlexLayout (1,000 nodes wrap+grow):  {flexColdUs:F2} μs/solve | Cached: {flexCachedUs:F2} μs ({cachedBytes} B alloc)");
+
+            // 6. v2.0.0: OpenTypeShaper + TextLayout Wrap
+            FontCollection.Default.TryGetFace("Sans-Serif", bold: false, out var otFace, out var otBytes);
+            Span<ShapedGlyph> glyphs = stackalloc ShapedGlyph[256];
+            ReadOnlySpan<char> sampleText = "Glacier.Desktop v2.0.0 Native AOT OpenType shaper AV fi office kerning & word-wrap benchmark line.".AsSpan();
+            var textLayout = new TextLayout();
+            for (int w = 0; w < 50; w++)
+            {
+                OpenTypeShaper.Shared.Shape(sampleText, otFace, otBytes, 14f, glyphs);
+                textLayout.Build(sampleText.ToString(), 14f, "Sans-Serif", bold: false, maxWidth: 260f, wrap: true);
+            }
+            const int textIters = 5000;
+            var swShape = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < textIters; i++)
+            {
+                OpenTypeShaper.Shared.Shape(sampleText, otFace, otBytes, 14f, glyphs);
+            }
+            swShape.Stop();
+            double shapeUs = swShape.Elapsed.TotalMicroseconds / textIters;
+
+            string textStr = sampleText.ToString();
+            var swWrap = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < textIters; i++)
+            {
+                textLayout.Build(textStr, 14f, "Sans-Serif", bold: false, maxWidth: 260f, wrap: true);
+            }
+            swWrap.Stop();
+            double wrapUs = swWrap.Elapsed.TotalMicroseconds / textIters;
+            Console.WriteLine($"OpenTypeShaper (94 chars):           {shapeUs:F2} μs/shape | TextLayout Wrap (260px): {wrapUs:F2} μs/build");
+
+            // 7. v2.0.0: Real D3D12Swapchain 1920x1080 Present + DirectComposition Dirty-Rect PresentNativeTarget
+            if (OperatingSystem.IsWindows())
+            {
+                using (var hwndWin = new Win32Window(new WindowOptions { Title = "BenchD3D12", Width = 1920, Height = 1080, IsVisible = false, EnableRawInput = false }))
+                using (var d3d12 = new D3D12Swapchain(hwndWin.NativeHandle, new SwapchainDescription(1920, 1080, BufferCount: 3, EnableHdr: false, LowLatencyWaitable: true)))
+                {
+                    for (int w = 0; w < 10; w++) d3d12.Present(vsync: false);
+                    const int d3dFrames = 200;
+                    var swD3d = System.Diagnostics.Stopwatch.StartNew();
+                    for (int f = 0; f < d3dFrames; f++) d3d12.Present(vsync: false);
+                    swD3d.Stop();
+                    double d3dMs = swD3d.Elapsed.TotalMilliseconds / d3dFrames;
+                    Console.WriteLine($"D3D12Swapchain 1080p Present(0):     {d3dMs:F3} ms/frame ({d3dFrames / swD3d.Elapsed.TotalSeconds:F1} FPS)");
+                }
+
+                using (var dcompWin = new Win32Window(new WindowOptions { Title = "BenchDComp", Width = 1920, Height = 1080, IsVisible = false, EnableRawInput = false, UseDirectComposition = true }))
+                using (var dcompSc = new D3D12Swapchain(dcompWin.NativeHandle, new SwapchainDescription(1920, 1080, BufferCount: 2, EnableHdr: false, LowLatencyWaitable: true, UseDirectComposition: true)))
+                {
+                    dcompSc.AcquireNativeTarget(out _);
+                    dcompSc.PresentNativeTarget(vsync: false); // initial flip
+                    Span<RectI> dirty = stackalloc RectI[1];
+                    dirty[0] = new RectI(32, 32, 256, 64);
+                    for (int w = 0; w < 10; w++)
+                    {
+                        dcompSc.AcquireNativeTarget(out _);
+                        dcompSc.PresentNativeTarget(vsync: false, dirtyRects: dirty);
+                    }
+                    const int dcompFrames = 200;
+                    var swDcomp = System.Diagnostics.Stopwatch.StartNew();
+                    for (int f = 0; f < dcompFrames; f++)
+                    {
+                        dcompSc.AcquireNativeTarget(out _);
+                        dcompSc.PresentNativeTarget(vsync: false, dirtyRects: dirty);
+                    }
+                    swDcomp.Stop();
+                    double dcompMs = swDcomp.Elapsed.TotalMilliseconds / dcompFrames;
+                    Console.WriteLine($"D3D12 DComp 1080p Dirty Present1:    {dcompMs:F3} ms/frame ({dcompFrames / swDcomp.Elapsed.TotalSeconds:F1} FPS)");
+                }
+            }
         }
         finally
         {

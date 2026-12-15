@@ -20,6 +20,7 @@ public sealed class WaylandWindow : IWindow
     public static bool IsSupported => OperatingSystem.IsLinux();
 
     public IntPtr NativeHandle => _socket is { Connected: true } sock ? sock.SafeHandle.DangerousGetHandle() : IntPtr.Zero;
+    public IntPtr DisplayHandle => IntPtr.Zero;
 
     public WindowSize Size
     {

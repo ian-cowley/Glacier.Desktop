@@ -43,8 +43,8 @@ public class DockPanel : Panel
     {
         Bounds.ActualX = finalBounds.ActualX + Margin.Left;
         Bounds.ActualY = finalBounds.ActualY + Margin.Top;
-        Bounds.DesiredWidth = !float.IsNaN(Width) && Width > 0 ? Width : finalBounds.DesiredWidth;
-        Bounds.DesiredHeight = !float.IsNaN(Height) && Height > 0 ? Height : finalBounds.DesiredHeight;
+        Bounds.DesiredWidth = !float.IsNaN(Width) && Width > 0 ? Width : MathF.Max(0f, finalBounds.DesiredWidth - Margin.Horizontal);
+        Bounds.DesiredHeight = !float.IsNaN(Height) && Height > 0 ? Height : MathF.Max(0f, finalBounds.DesiredHeight - Margin.Vertical);
 
         float curLeft = Bounds.ActualX + Padding.Left;
         float curTop = Bounds.ActualY + Padding.Top;
@@ -99,5 +99,7 @@ public class DockPanel : Panel
                     break;
             }
         }
+
+        DirtyFlags &= ~(VisualDirtyFlags.Arrange | VisualDirtyFlags.Subtree);
     }
 }

@@ -43,6 +43,12 @@ internal static unsafe partial class Kernel32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool CloseHandle(IntPtr hObject);
 
+    public const uint INFINITE = 0xFFFFFFFF;
+    public const uint WAIT_OBJECT_0 = 0x00000000;
+
+    [LibraryImport(DllName, SetLastError = true)]
+    public static partial uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
     [LibraryImport(DllName)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool QueryPerformanceCounter(out long lpPerformanceCount);
@@ -50,6 +56,19 @@ internal static unsafe partial class Kernel32
     [LibraryImport(DllName)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool QueryPerformanceFrequency(out long lpFrequency);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    public static partial IntPtr GlobalAlloc(uint uFlags, nuint dwBytes);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    public static partial IntPtr GlobalLock(IntPtr hMem);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GlobalUnlock(IntPtr hMem);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    public static partial IntPtr GlobalFree(IntPtr hMem);
 }
 
 internal static unsafe partial class Gdi32

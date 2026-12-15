@@ -30,6 +30,29 @@ internal static unsafe partial class LibObjC
         public CGSize Size;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MTLOrigin
+    {
+        public nuint X;
+        public nuint Y;
+        public nuint Z;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MTLSize
+    {
+        public nuint Width;
+        public nuint Height;
+        public nuint Depth;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MTLRegion
+    {
+        public MTLOrigin Origin;
+        public MTLSize Size;
+    }
+
     public static void EnsureFrameworksLoaded()
     {
         NativeLibrary.TryLoad(AppKitFramework, out _);
@@ -65,4 +88,13 @@ internal static unsafe partial class LibObjC
 
     [LibraryImport(DllName, EntryPoint = "objc_msgSend")]
     public static partial IntPtr objc_msgSend(IntPtr self, IntPtr op, byte arg1);
+
+    [LibraryImport(DllName, EntryPoint = "objc_msgSend")]
+    public static partial void objc_msgSend_ReplaceRegion(
+        IntPtr self,
+        IntPtr op,
+        MTLRegion region,
+        nuint level,
+        IntPtr pixelBytes,
+        nuint bytesPerRow);
 }

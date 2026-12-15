@@ -10,25 +10,45 @@ using Glacier.Plot.Figures;
 
 /// <summary>
 /// Software/CPU-rendered desktop visual node hosting a <see cref="Glacier.Plot.Figures.Figure"/>.
-/// Caches its internal framebuffer and <see cref="CpuGraphicsCanvas"/> (including the 4 MiB <c>GlyphAtlas</c>)
-/// across frames until dimensions change, and implements <see cref="IDisposable"/> for deterministic cleanup.
+/// Caches its internal framebuffer and <see cref="CpuGraphicsCanvas"/> across frames and skips
+/// re-rasterization until <see cref="InvalidatePlot"/> or dimensions/figure change.
 /// </summary>
 public sealed class PlotCanvas : VisualNode, IDisposable
 {
     private readonly Lock _renderLock = new();
     private LinearFramebuffer? _framebuffer;
     private CpuGraphicsCanvas? _figureCanvas;
+    private Figure _figure;
     private int _cachedWidth;
     private int _cachedHeight;
+    private bool _plotDirty = true;
     private bool _disposed;
 
-    public Figure Figure { get; set; }
+    public Figure Figure
+    {
+        get => _figure;
+        set
+        {
+            _figure = value ?? new Figure();
+            _plotDirty = true;
+            InvalidateVisual();
+        }
+    }
+
+    /// <summary>When true, re-renders <see cref="Figure"/> every frame for live streaming plots.</summary>
+    public bool AutoRefresh { get; set; } = true;
 
     public PlotCanvas(Figure? figure = null)
     {
-        Figure = figure ?? new Figure();
+        _figure = figure ?? new Figure();
         BackgroundColor = Color4.PanelBackground;
         Padding = new Thickness(8f);
+    }
+
+    public void InvalidatePlot()
+    {
+        _plotDirty = true;
+        InvalidateVisual();
     }
 
     public override void Measure(float availableWidth, float availableHeight)
@@ -36,8 +56,8 @@ public sealed class PlotCanvas : VisualNode, IDisposable
         base.Measure(availableWidth, availableHeight);
         float w = !float.IsNaN(Width) && Width > 0 ? Width : availableWidth;
         float h = !float.IsNaN(Height) && Height > 0 ? Height : availableHeight;
-        Bounds.DesiredWidth = w;
-        Bounds.DesiredHeight = h;
+        Bounds.DesiredWidth = MathF.Max(0f, w);
+        Bounds.DesiredHeight = MathF.Max(0f, h);
     }
 
     public override void Render(IGraphicsCanvas canvas)
@@ -74,9 +94,14 @@ public sealed class PlotCanvas : VisualNode, IDisposable
 
                 _cachedWidth = w;
                 _cachedHeight = h;
+                _plotDirty = true;
             }
 
-            Figure.Render(_figureCanvas, w, h);
+            if (_plotDirty || AutoRefresh)
+            {
+                _figure.Render(_figureCanvas, w, h);
+                _plotDirty = false;
+            }
 
             canvas.DrawImage(_framebuffer.AsReadOnlySpan2D(), Bounds.ActualX, Bounds.ActualY, Bounds.DesiredWidth, Bounds.DesiredHeight);
         }

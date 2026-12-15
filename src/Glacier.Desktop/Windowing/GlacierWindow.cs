@@ -1,27 +1,37 @@
 namespace Glacier.Desktop.Windowing;
 
 using System;
-using Glacier.Desktop.Layout;
 using Glacier.Desktop.UI;
-using Glacier.Desktop.UI.Containers;
-using Glacier.Desktop.UI.Controls;
-using Glacier.Desktop.Grids;
 
 /// <summary>
-/// Native desktop window orchestrator managing the visual tree, layout calculations, and frames.
-/// Bridges directly with <see cref="IWindow"/> native message loops to eliminate UI input polling jitter.
+/// Native desktop window orchestrator managing the retained visual tree, unified <see cref="UiInputRouter"/>,
+/// popup overlays, clipboard, DPI scaling, and hardware/headless rendering frames.
 /// </summary>
 public class GlacierWindow : IDisposable
 {
     private bool _disposed;
     private bool _isOpen;
+    private VisualNode? _rootVisual;
 
     public string Title { get; set; } = "Glacier Desktop";
     public int Width { get; set; } = 1280;
     public int Height { get; set; } = 800;
-    public VisualNode? RootVisual { get; set; }
+    public float DpiScale { get; private set; } = 1.0f;
+
+    public VisualNode? RootVisual
+    {
+        get => _rootVisual;
+        set
+        {
+            _rootVisual = value;
+            _rootVisual?.InvalidateMeasure();
+        }
+    }
+
     public IWindowRenderer Renderer { get; private set; }
     public IWindow? NativeWindow { get; private set; }
+    public UiInputRouter InputRouter { get; } = new();
+    public IClipboard Clipboard { get; private set; } = new InMemoryClipboard();
     public bool IsOpen => _isOpen;
     public long FrameCount { get; private set; }
     public ulong InputDispatchedCount { get; private set; }
@@ -29,6 +39,7 @@ public class GlacierWindow : IDisposable
     public event Action? Opened;
     public event Action? Closed;
     public event Action<InputEvent>? InputReceived;
+    public event Action<float>? DpiChanged;
 
     public GlacierWindow(string title = "Glacier Desktop", int width = 1280, int height = 800, IWindowRenderer? renderer = null, IWindow? nativeWindow = null)
     {
@@ -45,11 +56,27 @@ public class GlacierWindow : IDisposable
     public void AttachNativeWindow(IWindow window)
     {
         NativeWindow = window;
+        Clipboard = ClipboardFactory.Create(window);
+        if (window is IDpiAwareWindow dpiWin)
+        {
+            DpiScale = dpiWin.DpiScale;
+            dpiWin.DpiChanged += scale =>
+            {
+                DpiScale = scale;
+                if (Renderer is GlacierGraphicsRenderer gr) gr.DpiScale = scale;
+                _rootVisual?.InvalidateMeasure();
+                DpiChanged?.Invoke(scale);
+                RenderFrame();
+            };
+        }
+
         NativeWindow.InputReceived += OnNativeInput;
         NativeWindow.Resized += (w, h) =>
         {
             Width = w;
             Height = h;
+            if (Renderer is GlacierGraphicsRenderer gr) gr.Resize(w, h);
+            _rootVisual?.InvalidateMeasure();
             RenderFrame();
         };
         NativeWindow.Closing += Close;
@@ -60,47 +87,39 @@ public class GlacierWindow : IDisposable
         InputDispatchedCount++;
         InputReceived?.Invoke(e);
 
-        if (RootVisual != null)
-        {
-            switch (e.Type)
-            {
-                case InputEventType.MouseDown:
-                    var hit = RootVisual.HitTest(e.X, e.Y);
-                    if (hit is DesktopButton btn)
-                    {
-                        btn.PerformClick();
-                    }
-                    else if (hit is VirtualDataGrid grid)
-                    {
-                        grid.HandleMouseDown(e.X, e.Y);
-                    }
-                    break;
-                case InputEventType.MouseWheel:
-                    var wheelTarget = RootVisual.HitTest(e.X, e.Y) as VirtualDataGrid ?? FindFirstGrid(RootVisual);
-                    wheelTarget?.ScrollBy(-e.Y);
-                    break;
-            }
-        }
-    }
+        if (_rootVisual is null) return;
 
-    private static VirtualDataGrid? FindFirstGrid(VisualNode node)
-    {
-        if (node is VirtualDataGrid grid)
+        bool dirty = false;
+        switch (e.Type)
         {
-            return grid;
+            case InputEventType.MouseMove:
+                dirty = InputRouter.HandlePointerMove(_rootVisual, e.X, e.Y, isLeftButtonDown: false);
+                break;
+            case InputEventType.MouseDown:
+                int btn = (e.KeyOrButton == 1 && _rootVisual.HitTest(e.X, e.Y) is UI.Controls.DesktopButton) ? 0 : e.KeyOrButton;
+                dirty = InputRouter.HandlePointerDown(_rootVisual, e.X, e.Y, btn);
+                break;
+            case InputEventType.MouseUp:
+                dirty = InputRouter.HandlePointerUp(e.X, e.Y, e.KeyOrButton);
+                break;
+            case InputEventType.MouseWheel:
+                dirty = InputRouter.HandlePointerWheel(_rootVisual, e.X, e.Y, e.Y);
+                break;
+            case InputEventType.KeyDown:
+                dirty = InputRouter.HandleKeyDown(_rootVisual, e.KeyOrButton, InputRouter.CurrentModifiers);
+                break;
+            case InputEventType.KeyUp:
+                dirty = InputRouter.HandleKeyUp(e.KeyOrButton, InputRouter.CurrentModifiers);
+                break;
+            case InputEventType.TextInput:
+                dirty = InputRouter.HandleTextInput(e.KeyOrButton);
+                break;
         }
-        if (node is Panel panel)
+
+        if (dirty)
         {
-            for (int i = 0; i < panel.Children.Count; i++)
-            {
-                var found = FindFirstGrid(panel.Children[i]);
-                if (found != null)
-                {
-                    return found;
-                }
-            }
+            _rootVisual.InvalidateVisual();
         }
-        return null;
     }
 
     public void PollEvents()
@@ -124,10 +143,17 @@ public class GlacierWindow : IDisposable
 
     public void RenderFrame()
     {
-        if (!_isOpen || RootVisual == null) return;
+        if (!_isOpen || _rootVisual == null) return;
 
         Renderer.BeginFrame();
-        Renderer.RenderTree(RootVisual, Width, Height);
+        if (Renderer is GlacierGraphicsRenderer gr)
+        {
+            gr.RenderTree(_rootVisual, InputRouter.PopupHost, Width, Height);
+        }
+        else
+        {
+            Renderer.RenderTree(_rootVisual, Width, Height);
+        }
         Renderer.EndFrame();
     }
 
