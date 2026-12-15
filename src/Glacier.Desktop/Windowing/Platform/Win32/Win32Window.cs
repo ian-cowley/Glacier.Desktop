@@ -2,10 +2,10 @@
 
 using System;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Threading;
-using Glacier.Desktop.Grids;
 using Glacier.Desktop.Layout;
 using Glacier.Desktop.UI;
 using Glacier.Desktop.UI.Containers;
@@ -15,16 +15,17 @@ using Glacier.Graphics;
 using Glacier.Graphics.Raster;
 
 /// <summary>
-/// Unified high-performance Win32 window implementation (<see cref="IWindow"/>) utilizing direct
-/// <c>[LibraryImport]</c> P/Invoke to User32, Dwmapi, and Gdi32, with lazy UI visual-tree hosting
-/// and SIMD-accelerated RGBA-to-BGRA GDI blitting.
+/// Unified high-performance Win32 window implementation (<see cref="IDpiAwareWindow"/>) utilizing
+/// <c>[UnmanagedCallersOnly]</c> WNDPROC dispatch, source-generated <c>[LibraryImport]</c> P/Invokes,
+/// <c>PerMonitorV2</c> fractional DPI tracking, <c>WS_EX_NOREDIRECTIONBITMAP</c> DirectComposition support,
+/// Win32 IME/TSF caret positioning, and unified <see cref="UiInputRouter"/> event handling.
 /// </summary>
-public sealed unsafe class Win32Window : IWindow
+public sealed unsafe class Win32Window : IDpiAwareWindow
 {
     private static bool s_dpiAwarenessInitialized;
     private readonly string _className;
-    private readonly User32.WndProc _wndProcDelegate;
     private readonly uint _creatorThreadId;
+    private GCHandle _selfHandle;
     private IntPtr _hInstance;
     private IntPtr _hWnd;
     private bool _classRegistered;
@@ -33,27 +34,37 @@ public sealed unsafe class Win32Window : IWindow
     private WindowSize _size;
     private string _title;
     private readonly bool _rawInputEnabled;
+    private readonly bool _useDirectComposition;
+    private float _dpiScale = 1.0f;
+    private uint _dpiX = 96;
 
     private readonly IntPtr _hCursorArrow;
     private readonly IntPtr _hCursorHand;
+    private readonly IntPtr _hCursorIBeam;
+    private readonly IntPtr _hCursorSizeWE;
+    private readonly IntPtr _hCursorSizeNS;
 
-    // Lazy UI hosting & GDI framebuffer state (null when used purely as IWindow + ISwapchain)
     private LinearFramebuffer? _framebuffer;
     private CpuGraphicsCanvas? _canvas;
     private byte* _bgraScratch;
     private int _surfaceWidth;
     private int _surfaceHeight;
     private Gdi32.BITMAPINFO _bmi;
+    private ISwapchain? _attachedSwapchain;
     private bool _isAlive = true;
     private bool _inRunLoop;
-
-    private DesktopButton? _hoveredButton;
-    private VirtualDataGrid? _activeGrid;
+    private bool _needsRender = true;
     private bool _isLButtonDown;
+
+    public UiInputRouter InputRouter { get; } = new();
+    public IClipboard Clipboard { get; private set; }
 
     public IntPtr NativeHandle => _hWnd;
     public int Width => _size.Width;
     public int Height => _size.Height;
+    public float DpiScale => _dpiScale;
+    public DisplayScaleInfo DisplayInfo => new(_dpiScale, _dpiX, _dpiX, 60, false, 80.0f);
+    public WindowSize PhysicalSize => new(DisplayInfo.ToPhysicalPixels(_size.Width), DisplayInfo.ToPhysicalPixels(_size.Height));
 
     public VisualNode? RootVisual { get; set; }
     public Action<int>? ScrollCallback { get; set; }
@@ -71,8 +82,9 @@ public sealed unsafe class Win32Window : IWindow
             {
                 User32.RECT rect = new() { left = 0, top = 0, right = value.Width, bottom = value.Height };
                 User32.AdjustWindowRectEx(ref rect, User32.WS_OVERLAPPEDWINDOW, false, 0);
-                User32.SetWindowPos(_hWnd, IntPtr.Zero, 0, 0, rect.Width, rect.Height, 0x0002 | 0x0004); // SWP_NOMOVE | SWP_NOZORDER
+                User32.SetWindowPos(_hWnd, IntPtr.Zero, 0, 0, rect.Width, rect.Height, 0x0002 | 0x0004);
             }
+            _needsRender = true;
         }
     }
 
@@ -105,6 +117,7 @@ public sealed unsafe class Win32Window : IWindow
     public event Action<int, int>? Resized;
     public event Action<InputEvent>? InputReceived;
     public event Action? Closing;
+    public event Action<float>? DpiChanged;
 
     public Win32Window(string title, int width, int height, VisualNode? rootVisual = null)
         : this(new WindowOptions
@@ -136,16 +149,22 @@ public sealed unsafe class Win32Window : IWindow
         _title = options.Title;
         _size = new WindowSize(options.Width, options.Height);
         _rawInputEnabled = options.EnableRawInput;
+        _useDirectComposition = options.UseDirectComposition;
         _creatorThreadId = Kernel32.GetCurrentThreadId();
 
         InitializeDpiAwareness(options.PerMonitorDpiAware);
 
         _hCursorArrow = User32.LoadCursorW(IntPtr.Zero, User32.IDC_ARROW);
         _hCursorHand = User32.LoadCursorW(IntPtr.Zero, User32.IDC_HAND);
+        _hCursorIBeam = User32.LoadCursorW(IntPtr.Zero, User32.IDC_IBEAM);
+        _hCursorSizeWE = User32.LoadCursorW(IntPtr.Zero, User32.IDC_SIZEWE);
+        _hCursorSizeNS = User32.LoadCursorW(IntPtr.Zero, User32.IDC_SIZENS);
 
         _className = $"Glacier_Win32_{Guid.NewGuid():N}";
         _hInstance = Kernel32.GetModuleHandleW(null);
-        _wndProcDelegate = ProcessMessage;
+        _selfHandle = GCHandle.Alloc(this, GCHandleType.Normal);
+
+        delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr, IntPtr, IntPtr> wndProcPtr = &WndProcEntry;
 
         fixed (char* pClassName = _className)
         {
@@ -153,7 +172,7 @@ public sealed unsafe class Win32Window : IWindow
             {
                 cbSize = (uint)Marshal.SizeOf<User32.WNDCLASSEXW>(),
                 style = 0x0020 | 0x0002 | 0x0001, // CS_OWNDC | CS_HREDRAW | CS_VREDRAW
-                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProcDelegate),
+                lpfnWndProc = (IntPtr)wndProcPtr,
                 hInstance = _hInstance,
                 lpszClassName = pClassName,
                 hCursor = _hCursorArrow
@@ -162,6 +181,7 @@ public sealed unsafe class Win32Window : IWindow
             if (User32.RegisterClassExW(ref wc) == 0)
             {
                 int err = Marshal.GetLastWin32Error();
+                if (_selfHandle.IsAllocated) _selfHandle.Free();
                 throw new InvalidOperationException($"Failed to register Win32 window class '{_className}'. Error code: {err}");
             }
         }
@@ -173,11 +193,17 @@ public sealed unsafe class Win32Window : IWindow
             style &= ~((uint)User32.WS_THICKFRAME | (uint)User32.WS_MAXIMIZEBOX);
         }
 
+        uint exStyle = (uint)User32.WS_EX_APPWINDOW;
+        if (_useDirectComposition)
+        {
+            exStyle |= (uint)User32.WS_EX_NOREDIRECTIONBITMAP;
+        }
+
         User32.RECT rect = new() { left = 0, top = 0, right = options.Width, bottom = options.Height };
-        User32.AdjustWindowRectEx(ref rect, style, false, User32.WS_EX_APPWINDOW);
+        User32.AdjustWindowRectEx(ref rect, style, false, exStyle);
 
         _hWnd = User32.CreateWindowExW(
-            User32.WS_EX_APPWINDOW,
+            exStyle,
             _className,
             options.Title,
             style,
@@ -188,14 +214,22 @@ public sealed unsafe class Win32Window : IWindow
             IntPtr.Zero,
             IntPtr.Zero,
             _hInstance,
-            IntPtr.Zero);
+            GCHandle.ToIntPtr(_selfHandle));
 
         if (_hWnd == IntPtr.Zero)
         {
             int err = Marshal.GetLastWin32Error();
             User32.UnregisterClassW(_className, _hInstance);
             _classRegistered = false;
+            if (_selfHandle.IsAllocated) _selfHandle.Free();
             throw new InvalidOperationException($"Failed to create native Win32 window. Error code: {err}");
+        }
+
+        uint dpi = User32.GetDpiForWindow(_hWnd);
+        if (dpi >= 48 && dpi <= 480)
+        {
+            _dpiX = dpi;
+            _dpiScale = dpi / 96.0f;
         }
 
         if (options.DarkMode)
@@ -209,36 +243,58 @@ public sealed unsafe class Win32Window : IWindow
             Win32RawInput.Register(_hWnd);
         }
 
+        Clipboard = new Win32Clipboard(_hWnd);
         IsVisible = options.IsVisible;
     }
 
-    public VisualNode? ActivePopup
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static IntPtr WndProcEntry(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        get
+        const uint WM_NCCREATE = 0x0081;
+        const uint WM_NCDESTROY = 0x0082;
+
+        if (msg == WM_NCCREATE && lParam != IntPtr.Zero)
         {
-            if (RootVisual is Panel panel)
+            IntPtr createParam = *(IntPtr*)lParam; // CREATESTRUCTW.lpCreateParams is first field
+            if (createParam != IntPtr.Zero)
             {
-                for (int i = 0; i < panel.Children.Count; i++)
-                {
-                    if (panel.Children[i] is MenuBar mb && mb.ActiveDropDown != null)
-                        return mb.ActiveDropDown;
-                }
+                User32.SetWindowLongPtrW(hWnd, User32.GWLP_USERDATA, createParam);
             }
-            return null;
         }
+
+        IntPtr userData = User32.GetWindowLongPtrW(hWnd, User32.GWLP_USERDATA);
+        if (userData != IntPtr.Zero)
+        {
+            var handle = GCHandle.FromIntPtr(userData);
+            if (handle.IsAllocated && handle.Target is Win32Window win)
+            {
+                IntPtr res = win.ProcessMessage(hWnd, msg, wParam, lParam);
+                if (msg == WM_NCDESTROY)
+                {
+                    User32.SetWindowLongPtrW(hWnd, User32.GWLP_USERDATA, IntPtr.Zero);
+                    if (win._selfHandle.IsAllocated)
+                    {
+                        win._selfHandle.Free();
+                    }
+                }
+                return res;
+            }
+        }
+
+        return User32.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
-    public void CloseActiveMenus()
+    public VisualNode? ActivePopup => UiInputRouter.FindActiveMenuDropDown(RootVisual);
+
+    public void CloseActiveMenus() => UiInputRouter.CloseActiveMenus(RootVisual);
+
+    public void AttachSwapchain(ISwapchain? swapchain)
     {
-        if (RootVisual is Panel panel)
-        {
-            for (int i = 0; i < panel.Children.Count; i++)
-            {
-                if (panel.Children[i] is MenuBar mb)
-                    mb.CloseMenu();
-            }
-        }
+        _attachedSwapchain = swapchain;
+        _needsRender = true;
     }
+
+    public void Invalidate() => _needsRender = true;
 
     public void Close()
     {
@@ -249,10 +305,7 @@ public sealed unsafe class Win32Window : IWindow
         }
     }
 
-    public void SetTitle(string title)
-    {
-        Title = title;
-    }
+    public void SetTitle(string title) => Title = title;
 
     private void EnsureRenderSurface(int width, int height)
     {
@@ -296,7 +349,7 @@ public sealed unsafe class Win32Window : IWindow
             {
                 biSize = (uint)sizeof(Gdi32.BITMAPINFOHEADER),
                 biWidth = w,
-                biHeight = -h, // Top-down DIB
+                biHeight = -h,
                 biPlanes = 1,
                 biBitCount = 32,
                 biCompression = Gdi32.BI_RGB
@@ -326,10 +379,28 @@ public sealed unsafe class Win32Window : IWindow
         {
             popup.Render(_canvas);
         }
+        if (InputRouter.PopupHost.HasOverlays)
+        {
+            InputRouter.PopupHost.Render(_canvas, w, h);
+        }
 
         _canvas.Flush();
+        _needsRender = false;
 
-        if (_hWnd != IntPtr.Zero)
+        if (_attachedSwapchain != null && _attachedSwapchain.CurrentBackBuffer != IntPtr.Zero)
+        {
+            if (_attachedSwapchain.Width != w || _attachedSwapchain.Height != h)
+            {
+                _attachedSwapchain.Resize(w, h);
+            }
+            ReadOnlySpan<byte> src = _framebuffer!.AsByteSpan();
+            var dst = new Span<byte>((void*)_attachedSwapchain.CurrentBackBuffer, src.Length);
+            src.CopyTo(dst);
+            _attachedSwapchain.Present();
+            return;
+        }
+
+        if (!_useDirectComposition && _hWnd != IntPtr.Zero)
         {
             IntPtr hdc = User32.GetDC(_hWnd);
             if (hdc != IntPtr.Zero)
@@ -346,9 +417,6 @@ public sealed unsafe class Win32Window : IWindow
         }
     }
 
-    /// <summary>
-    /// Converts 32-bit RGBA pixels from <see cref="LinearFramebuffer"/> into 32-bit BGRA order required by Win32 GDI <c>BI_RGB</c> bitmaps.
-    /// </summary>
     public static void ConvertRgbaToBgra(ReadOnlySpan<byte> rgbaSrc, Span<byte> bgraDst)
     {
         if (rgbaSrc.Length % 4 != 0)
@@ -433,10 +501,24 @@ public sealed unsafe class Win32Window : IWindow
                 float dt = (float)(nowSec - lastSec);
                 lastSec = nowSec;
 
-                onStep?.Invoke(dt);
-                RenderFrame();
-
-                Thread.Sleep(8); // Cap to ~120 FPS
+                if (onStep != null)
+                {
+                    onStep.Invoke(dt);
+                    if (!_isAlive || _disposed) break;
+                    RenderFrame();
+                    Thread.Sleep(8);
+                }
+                else
+                {
+                    if (_needsRender || (RootVisual != null && RootVisual.DirtyFlags != VisualDirtyFlags.None))
+                    {
+                        RenderFrame();
+                    }
+                    else
+                    {
+                        User32.MsgWaitForMultipleObjectsEx(0, null, 100, User32.QS_ALLINPUT, User32.MWMO_INPUTAVAILABLE);
+                    }
+                }
             }
         }
         finally
@@ -454,7 +536,7 @@ public sealed unsafe class Win32Window : IWindow
         }
         catch
         {
-            // Fallback gracefully on older OS revisions or if process DPI awareness was already locked
+            // Fallback gracefully if process DPI awareness was already locked
         }
         s_dpiAwarenessInitialized = true;
     }
@@ -477,7 +559,21 @@ public sealed unsafe class Win32Window : IWindow
     public ISwapchain CreateSwapchain(SwapchainDescription desc)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return SwapchainFactory.Create(this, desc);
+        var updatedDesc = desc with
+        {
+            UseDirectComposition = desc.UseDirectComposition || _useDirectComposition,
+            DpiScale = MathF.Abs(desc.DpiScale - 1.0f) < 1e-4f ? _dpiScale : desc.DpiScale
+        };
+        return SwapchainFactory.Create(this, updatedDesc);
+    }
+
+    private static InputModifiers QueryCurrentModifiers()
+    {
+        InputModifiers mods = InputModifiers.None;
+        if ((User32.GetKeyState(0x10) & 0x8000) != 0) mods |= InputModifiers.Shift;
+        if ((User32.GetKeyState(0x11) & 0x8000) != 0) mods |= InputModifiers.Control;
+        if ((User32.GetKeyState(0x12) & 0x8000) != 0) mods |= InputModifiers.Alt;
+        return mods;
     }
 
     private IntPtr ProcessMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -487,14 +583,14 @@ public sealed unsafe class Win32Window : IWindow
         switch (msg)
         {
             case User32.WM_ERASEBKGND:
-                if (RootVisual != null || _framebuffer != null)
+                if (RootVisual != null || _framebuffer != null || _useDirectComposition)
                 {
                     return (IntPtr)1;
                 }
                 break;
 
             case User32.WM_PAINT:
-                if (_framebuffer != null && _bgraScratch != null)
+                if (!_useDirectComposition && _framebuffer != null && _bgraScratch != null)
                 {
                     User32.BeginPaint(hWnd, out User32.PAINTSTRUCT ps);
                     if (ps.hdc != IntPtr.Zero)
@@ -507,10 +603,21 @@ public sealed unsafe class Win32Window : IWindow
                 break;
 
             case User32.WM_SETCURSOR:
-                if (_hoveredButton != null)
+                if ((lParam.ToInt64() & 0xFFFF) == 1 || lParam == IntPtr.Zero) // HTCLIENT or synthetic
                 {
-                    User32.SetCursor(_hCursorHand);
-                    return (IntPtr)1;
+                    IntPtr hCur = InputRouter.CurrentCursor switch
+                    {
+                        CursorKind.Hand => _hCursorHand,
+                        CursorKind.IBeam => _hCursorIBeam,
+                        CursorKind.SizeWE => _hCursorSizeWE,
+                        CursorKind.SizeNS => _hCursorSizeNS,
+                        _ => _hCursorArrow
+                    };
+                    if (InputRouter.CurrentCursor != CursorKind.Arrow || InputRouter.HoveredNode is DesktopButton)
+                    {
+                        User32.SetCursor(InputRouter.HoveredNode is DesktopButton ? _hCursorHand : hCur);
+                        return (IntPtr)1;
+                    }
                 }
                 break;
 
@@ -518,21 +625,36 @@ public sealed unsafe class Win32Window : IWindow
                 int width = (int)(lParam.ToInt64() & 0xFFFF);
                 int height = (int)((lParam.ToInt64() >> 16) & 0xFFFF);
                 _size = new WindowSize(width, height);
+                _needsRender = true;
+                RootVisual?.InvalidateMeasure();
                 Resized?.Invoke(width, height);
                 return IntPtr.Zero;
 
             case User32.WM_DPICHANGED:
-                if (lParam != IntPtr.Zero)
                 {
-                    User32.RECT* suggested = (User32.RECT*)lParam;
-                    User32.SetWindowPos(
-                        hWnd,
-                        IntPtr.Zero,
-                        suggested->left,
-                        suggested->top,
-                        suggested->Width,
-                        suggested->Height,
-                        0x0004 | 0x0010); // SWP_NOZORDER | SWP_NOACTIVATE
+                    uint newDpi = (uint)(wParam.ToInt64() & 0xFFFF);
+                    if (newDpi == 0) newDpi = User32.GetDpiForWindow(hWnd);
+                    if (newDpi >= 48 && newDpi <= 480)
+                    {
+                        _dpiX = newDpi;
+                        _dpiScale = newDpi / 96.0f;
+                    }
+                    if (lParam != IntPtr.Zero)
+                    {
+                        User32.RECT* suggested = (User32.RECT*)lParam;
+                        User32.SetWindowPos(
+                            hWnd,
+                            IntPtr.Zero,
+                            suggested->left,
+                            suggested->top,
+                            suggested->Width,
+                            suggested->Height,
+                            0x0004 | 0x0010);
+                    }
+                    _needsRender = true;
+                    RootVisual?.InvalidateMeasure();
+                    DpiChanged?.Invoke(_dpiScale);
+                    InputReceived?.Invoke(new InputEvent(InputEventType.DpiChanged, (int)_dpiX, _dpiScale, _dpiScale, nowNs));
                 }
                 return IntPtr.Zero;
 
@@ -558,45 +680,132 @@ public sealed unsafe class Win32Window : IWindow
                 }
                 break;
 
-            case User32.WM_KEYDOWN:
-                int vk = (int)wParam.ToInt64();
-                if (!_rawInputEnabled)
+            case User32.WM_IME_STARTCOMPOSITION:
                 {
-                    InputReceived?.Invoke(new InputEvent(InputEventType.KeyDown, vk, 0, 0, nowNs));
-                }
-
-                if (RootVisual != null || KeyDownCallback != null)
-                {
-                    if (vk == 0x1B) // Escape
+                    var caret = InputRouter.FocusedNode?.GetCaretScreenRect();
+                    if (caret.HasValue)
                     {
-                        if (ActivePopup != null)
+                        IntPtr himc = Imm32.ImmGetContext(hWnd);
+                        if (himc != IntPtr.Zero)
                         {
-                            CloseActiveMenus();
-                            RenderFrame();
-                            return IntPtr.Zero;
-                        }
-
-                        if (_inRunLoop)
-                        {
-                            _isAlive = false;
-                            User32.PostQuitMessage(0);
-                            return IntPtr.Zero;
+                            var compForm = new Imm32.COMPOSITIONFORM
+                            {
+                                dwStyle = User32.CFS_POINT,
+                                ptCurrentPos = new User32.POINT { x = (int)caret.Value.X, y = (int)caret.Value.Y }
+                            };
+                            Imm32.ImmSetCompositionWindow(himc, ref compForm);
+                            Imm32.ImmReleaseContext(hWnd, himc);
                         }
                     }
+                }
+                break;
 
-                    if (KeyDownCallback != null)
+            case User32.WM_IME_COMPOSITION:
+                {
+                    long flags = lParam.ToInt64();
+                    if ((flags & (User32.GCS_COMPSTR | User32.GCS_RESULTSTR)) != 0)
                     {
-                        KeyDownCallback.Invoke(vk);
+                        IntPtr himc = Imm32.ImmGetContext(hWnd);
+                        if (himc != IntPtr.Zero)
+                        {
+                            try
+                            {
+                                uint idx = (flags & User32.GCS_RESULTSTR) != 0 ? User32.GCS_RESULTSTR : User32.GCS_COMPSTR;
+                                int bytes = Imm32.ImmGetCompositionStringW(himc, idx, null, 0);
+                                if (bytes > 0 && bytes <= 4096)
+                                {
+                                    Span<byte> buf = stackalloc byte[bytes];
+                                    fixed (byte* pBuf = buf)
+                                    {
+                                        Imm32.ImmGetCompositionStringW(himc, idx, pBuf, (uint)bytes);
+                                    }
+                                    string compStr = new string(MemoryMarshal.Cast<byte, char>(buf));
+                                    bool isCommit = idx == User32.GCS_RESULTSTR;
+                                    if (InputRouter.HandleImeComposition(compStr, isCommit))
+                                    {
+                                        _needsRender = true;
+                                        RenderFrame();
+                                    }
+                                    InputReceived?.Invoke(new InputEvent(InputEventType.ImeComposition, compStr.Length, 0, isCommit ? 1f : 0f, nowNs));
+                                    if (isCommit) return IntPtr.Zero;
+                                }
+                            }
+                            finally
+                            {
+                                Imm32.ImmReleaseContext(hWnd, himc);
+                            }
+                        }
+                    }
+                }
+                break;
+
+            case User32.WM_CHAR:
+                {
+                    int ch = (int)wParam.ToInt64();
+                    InputReceived?.Invoke(new InputEvent(InputEventType.TextInput, ch, 0, 0, nowNs));
+                    if (RootVisual != null && InputRouter.HandleTextInput(ch))
+                    {
+                        _needsRender = true;
                         RenderFrame();
                         return IntPtr.Zero;
                     }
                 }
                 break;
 
-            case User32.WM_KEYUP:
-                if (!_rawInputEnabled)
+            case User32.WM_KEYDOWN:
                 {
-                    InputReceived?.Invoke(new InputEvent(InputEventType.KeyUp, (int)wParam, 0, 0, nowNs));
+                    int vk = (int)wParam.ToInt64();
+                    InputModifiers mods = QueryCurrentModifiers();
+                    if (!_rawInputEnabled)
+                    {
+                        InputReceived?.Invoke(new InputEvent(InputEventType.KeyDown, vk, 0, 0, nowNs));
+                    }
+
+                    if (RootVisual != null || KeyDownCallback != null)
+                    {
+                        if (vk == 0x1B) // Escape
+                        {
+                            if (ActivePopup != null || InputRouter.PopupHost.HasOverlays)
+                            {
+                                InputRouter.HandleKeyDown(RootVisual, vk, mods);
+                                RenderFrame();
+                                return IntPtr.Zero;
+                            }
+
+                            if (_inRunLoop)
+                            {
+                                _isAlive = false;
+                                User32.PostQuitMessage(0);
+                                return IntPtr.Zero;
+                            }
+                        }
+
+                        if (RootVisual != null && InputRouter.HandleKeyDown(RootVisual, vk, mods))
+                        {
+                            _needsRender = true;
+                            RenderFrame();
+                            return IntPtr.Zero;
+                        }
+
+                        if (KeyDownCallback != null)
+                        {
+                            KeyDownCallback.Invoke(vk);
+                            RenderFrame();
+                            return IntPtr.Zero;
+                        }
+                    }
+                }
+                break;
+
+            case User32.WM_KEYUP:
+                {
+                    int vk = (int)wParam.ToInt64();
+                    InputModifiers mods = QueryCurrentModifiers();
+                    if (!_rawInputEnabled)
+                    {
+                        InputReceived?.Invoke(new InputEvent(InputEventType.KeyUp, vk, 0, 0, nowNs));
+                    }
+                    InputRouter.HandleKeyUp(vk, mods);
                 }
                 break;
 
@@ -611,7 +820,12 @@ public sealed unsafe class Win32Window : IWindow
 
                     if (RootVisual != null)
                     {
-                        HandleUiMouseMove(mx, my);
+                        if (InputRouter.HandlePointerMove(RootVisual, mx, my, _isLButtonDown))
+                        {
+                            _needsRender = true;
+                            RenderFrame();
+                        }
+                        ApplyRouterCursor();
                         return IntPtr.Zero;
                     }
                 }
@@ -628,7 +842,13 @@ public sealed unsafe class Win32Window : IWindow
 
                     if (RootVisual != null || MouseDownCallback != null)
                     {
-                        HandleUiMouseDown(lx, ly);
+                        _isLButtonDown = true;
+                        MouseDownCallback?.Invoke(lx, ly);
+                        if (InputRouter.HandlePointerDown(RootVisual, lx, ly, 0))
+                        {
+                            _needsRender = true;
+                            RenderFrame();
+                        }
                         return IntPtr.Zero;
                     }
                 }
@@ -646,15 +866,10 @@ public sealed unsafe class Win32Window : IWindow
                     if (RootVisual != null)
                     {
                         _isLButtonDown = false;
-                        if (_hoveredButton != null)
+                        if (InputRouter.HandlePointerUp(mx, my, 0))
                         {
-                            _hoveredButton.IsPressed = false;
+                            _needsRender = true;
                             RenderFrame();
-                        }
-                        if (_activeGrid != null)
-                        {
-                            _activeGrid.HandleMouseUp();
-                            _activeGrid = null;
                         }
                         return IntPtr.Zero;
                     }
@@ -720,9 +935,11 @@ public sealed unsafe class Win32Window : IWindow
             case User32.WM_MOUSEWHEEL:
                 {
                     short delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+                    int mx = (short)(lParam.ToInt64() & 0xFFFF);
+                    int my = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
                     if (!_rawInputEnabled)
                     {
-                        InputReceived?.Invoke(new InputEvent(InputEventType.MouseWheel, 0, 0, delta, nowNs));
+                        InputReceived?.Invoke(new InputEvent(InputEventType.MouseWheel, 0, mx, delta, nowNs));
                     }
 
                     if (ScrollCallback != null)
@@ -731,6 +948,18 @@ public sealed unsafe class Win32Window : IWindow
                         RenderFrame();
                         return IntPtr.Zero;
                     }
+
+                    if (RootVisual != null)
+                    {
+                        var pt = new User32.POINT { x = mx, y = my };
+                        User32.ScreenToClient(hWnd, ref pt);
+                        if (InputRouter.HandlePointerWheel(RootVisual, pt.x, pt.y, delta * 0.35f))
+                        {
+                            _needsRender = true;
+                            RenderFrame();
+                            return IntPtr.Zero;
+                        }
+                    }
                 }
                 break;
         }
@@ -738,138 +967,17 @@ public sealed unsafe class Win32Window : IWindow
         return User32.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
-    private void HandleUiMouseMove(int mx, int my)
+    private void ApplyRouterCursor()
     {
-        if (ActivePopup is MenuDropDown activeDrop)
+        IntPtr hCur = InputRouter.CurrentCursor switch
         {
-            var hitItem = activeDrop.HitTest(mx, my);
-            bool dropHoverChanged = false;
-            foreach (var itm in activeDrop.Items)
-            {
-                bool isHov = itm == hitItem && !itm.IsSeparator;
-                if (itm.IsHovered != isHov)
-                {
-                    itm.IsHovered = isHov;
-                    dropHoverChanged = true;
-                }
-            }
-            if (dropHoverChanged)
-            {
-                RenderFrame();
-            }
-
-            if (hitItem is MenuItem m && !m.IsSeparator)
-            {
-                User32.SetCursor(_hCursorHand);
-                return;
-            }
-
-            if (RootVisual != null)
-            {
-                var hitRoot = RootVisual.HitTest(mx, my);
-                if (hitRoot is MenuItem topMi && topMi.IsTopLevel && topMi.MenuBar != null && topMi.MenuBar.OpenMenu != topMi)
-                {
-                    topMi.MenuBar.ToggleMenu(topMi);
-                    RenderFrame();
-                    return;
-                }
-            }
-        }
-
-        if (_activeGrid != null && _isLButtonDown && _activeGrid.HandleMouseMove(mx, my, true))
-        {
-            RenderFrame();
-        }
-
-        if (RootVisual != null)
-        {
-            var hit = RootVisual.HitTest(mx, my);
-            if (hit is DesktopButton btn)
-            {
-                User32.SetCursor(_hCursorHand);
-                if (_hoveredButton != btn)
-                {
-                    if (_hoveredButton != null) _hoveredButton.IsHovered = false;
-                    _hoveredButton = btn;
-                    btn.IsHovered = true;
-                    RenderFrame();
-                }
-            }
-            else if (hit is MenuItem mi && mi.IsTopLevel)
-            {
-                User32.SetCursor(_hCursorHand);
-                if (_hoveredButton != null)
-                {
-                    _hoveredButton.IsHovered = false;
-                    _hoveredButton = null;
-                    RenderFrame();
-                }
-            }
-            else
-            {
-                User32.SetCursor(_hCursorArrow);
-                if (_hoveredButton != null)
-                {
-                    _hoveredButton.IsHovered = false;
-                    _hoveredButton = null;
-                    RenderFrame();
-                }
-            }
-        }
-    }
-
-    private void HandleUiMouseDown(int lx, int ly)
-    {
-        _isLButtonDown = true;
-        MouseDownCallback?.Invoke(lx, ly);
-
-        var curPopup = ActivePopup;
-        if (curPopup != null)
-        {
-            var hitDrop = curPopup.HitTest(lx, ly);
-            if (hitDrop is MenuItem dropItem && !dropItem.IsSeparator)
-            {
-                dropItem.PerformClick();
-                CloseActiveMenus();
-                RenderFrame();
-                return;
-            }
-
-            var topHit = RootVisual?.HitTest(lx, ly);
-            if (topHit is MenuItem topMi && topMi.IsTopLevel)
-            {
-                topMi.PerformClick();
-                RenderFrame();
-                return;
-            }
-
-            CloseActiveMenus();
-            RenderFrame();
-        }
-
-        if (RootVisual != null)
-        {
-            var hit = RootVisual.HitTest(lx, ly);
-            if (hit is DesktopButton lBtn)
-            {
-                lBtn.IsPressed = true;
-                lBtn.PerformClick();
-                RenderFrame();
-            }
-            else if (hit is MenuItem item)
-            {
-                item.PerformClick();
-                RenderFrame();
-            }
-            else if (hit is VirtualDataGrid g)
-            {
-                _activeGrid = g;
-                if (g.HandleMouseDown(lx, ly))
-                {
-                    RenderFrame();
-                }
-            }
-        }
+            CursorKind.Hand => _hCursorHand,
+            CursorKind.IBeam => _hCursorIBeam,
+            CursorKind.SizeWE => _hCursorSizeWE,
+            CursorKind.SizeNS => _hCursorSizeNS,
+            _ => _hCursorArrow
+        };
+        User32.SetCursor(hCur);
     }
 
     public void Dispose()
@@ -890,13 +998,11 @@ public sealed unsafe class Win32Window : IWindow
         {
             if (Kernel32.GetCurrentThreadId() == _creatorThreadId)
             {
-                // Win32 DestroyWindow enforces strict creator-thread affinity.
                 User32.DestroyWindow(hwnd);
                 _hWnd = IntPtr.Zero;
             }
             else
             {
-                // Cross-thread disposal or GC finalizer thread: post WM_CLOSE asynchronously to the owning thread.
                 destroyedOnCreatorThread = false;
                 User32.PostMessageW(hwnd, User32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 _hWnd = IntPtr.Zero;

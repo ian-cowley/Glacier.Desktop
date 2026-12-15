@@ -6,11 +6,10 @@ using Glacier.Desktop.Layout;
 using Glacier.Desktop.UI;
 using Glacier.Desktop.UI.Containers;
 using Glacier.Graphics;
-using Glacier.Graphics.Text;
 using Glacier.Graphics.Vector;
 
 /// <summary>
-/// Top-level desktop menu bar containing root menu items ("File", "Edit", etc.).
+/// Top-level desktop menu bar containing root menu items ("File", "Edit", etc.) with pooled paths and cached fonts.
 /// </summary>
 public class MenuBar : FlexRow
 {
@@ -26,6 +25,7 @@ public class MenuBar : FlexRow
                 if (_openMenu != null) _openMenu.IsOpen = false;
                 _openMenu = value;
                 if (_openMenu != null) _openMenu.IsOpen = true;
+                InvalidateVisual();
             }
         }
     }
@@ -46,17 +46,11 @@ public class MenuBar : FlexRow
         return item;
     }
 
-    public void CloseMenu()
-    {
-        OpenMenu = null;
-    }
+    public void CloseMenu() => OpenMenu = null;
 
     public void ToggleMenu(MenuItem item)
     {
-        if (OpenMenu == item)
-        {
-            CloseMenu();
-        }
+        if (OpenMenu == item) CloseMenu();
         else
         {
             OpenMenu = item;
@@ -65,12 +59,11 @@ public class MenuBar : FlexRow
     }
 }
 
-/// <summary>
-/// Menu item entry in a desktop menu bar or drop-down popup.
-/// </summary>
 public class MenuItem : VisualNode
 {
     private readonly List<MenuItem> _items = new();
+    private readonly VectorPath _sepPath = new(4);
+    private readonly VectorPath _bgPath = new(4);
 
     public string Header { get; set; } = string.Empty;
     public string? Shortcut { get; set; }
@@ -93,12 +86,14 @@ public class MenuItem : VisualNode
         Padding = new Thickness(8f, 3f);
     }
 
+    public override CursorKind GetPreferredCursor(float px, float py) => IsSeparator ? CursorKind.Arrow : CursorKind.Hand;
+
     public MenuItem Add(string header, Action? onClick = null, string? shortcut = null)
     {
         var child = new MenuItem(header, onClick)
         {
             Shortcut = shortcut,
-            MenuBar = this.MenuBar
+            MenuBar = MenuBar
         };
         _items.Add(child);
         EnsureDropDown();
@@ -107,7 +102,7 @@ public class MenuItem : VisualNode
 
     public void AddSeparator()
     {
-        _items.Add(new MenuItem(string.Empty) { IsSeparator = true, MenuBar = this.MenuBar });
+        _items.Add(new MenuItem(string.Empty) { IsSeparator = true, MenuBar = MenuBar });
         EnsureDropDown();
     }
 
@@ -138,38 +133,40 @@ public class MenuItem : VisualNode
         {
             Bounds.DesiredWidth = availableWidth;
             Bounds.DesiredHeight = 8f;
+            DirtyFlags &= ~VisualDirtyFlags.Measure;
             return;
         }
 
-        var font = new Font(12f);
+        var font = FontCache.Get(12f);
         float w = font.MeasureText(Header.AsSpan());
         Bounds.DesiredWidth = w + Padding.Horizontal + 4f;
         Bounds.DesiredHeight = IsTopLevel ? 22f : 26f;
+        DirtyFlags &= ~VisualDirtyFlags.Measure;
     }
 
     public override void Render(IGraphicsCanvas canvas)
     {
+        DirtyFlags &= ~VisualDirtyFlags.Visual;
         if (!IsVisible) return;
 
         if (IsSeparator)
         {
-            var sepPath = new VectorPath();
+            _sepPath.Clear();
             float sy = Bounds.ActualY + 4f;
-            sepPath.AddLine(Bounds.ActualX + 8f, sy, Bounds.ActualX + Bounds.DesiredWidth - 8f, sy);
-            canvas.DrawPath(sepPath, new Paint(new Rgba32(55, 65, 85, 255), PaintStyle.Stroke, 1f));
+            _sepPath.AddLine(Bounds.ActualX + 8f, sy, Bounds.ActualX + Bounds.DesiredWidth - 8f, sy);
+            canvas.DrawPath(_sepPath, new Paint(new Rgba32(55, 65, 85, 255), PaintStyle.Stroke, 1f));
             return;
         }
 
-        // Draw hover or open highlight
         if (IsHovered || IsOpen)
         {
-            var bgPath = new VectorPath();
-            bgPath.AddRect(Bounds.ActualX, Bounds.ActualY, Bounds.DesiredWidth, Bounds.DesiredHeight);
+            _bgPath.Clear();
+            _bgPath.AddRect(Bounds.ActualX, Bounds.ActualY, Bounds.DesiredWidth, Bounds.DesiredHeight);
             Rgba32 highlightBg = IsTopLevel ? new Rgba32(45, 55, 75, 255) : new Rgba32(35, 75, 130, 240);
-            canvas.FillPath(bgPath, new Paint(highlightBg, PaintStyle.Fill));
+            canvas.FillPath(_bgPath, new Paint(highlightBg, PaintStyle.Fill));
         }
 
-        var font = new Font(12f, bold: IsHovered || IsOpen);
+        var font = FontCache.Get(12f, bold: IsHovered || IsOpen);
         var fontColor = (IsHovered || IsOpen) ? Color4.GlacierBlue.ToRgba32() : Color4.White.ToRgba32();
         var paint = new Paint(fontColor, PaintStyle.Fill);
 
@@ -178,7 +175,7 @@ public class MenuItem : VisualNode
 
         if (!string.IsNullOrEmpty(Shortcut) && !IsTopLevel)
         {
-            var scFont = new Font(11f);
+            var scFont = FontCache.Get(11f);
             var scPaint = new Paint(new Rgba32(140, 155, 175, 255), PaintStyle.Fill);
             float scW = scFont.MeasureText(Shortcut.AsSpan());
             canvas.DrawText(Shortcut.AsSpan(), Bounds.ActualX + Bounds.DesiredWidth - Padding.Right - scW, ty, scFont, scPaint);
@@ -186,12 +183,10 @@ public class MenuItem : VisualNode
     }
 }
 
-/// <summary>
-/// Drop-down overlay panel rendering on top of all desktop visuals with shadow, border, and items.
-/// </summary>
 public class MenuDropDown : VisualNode
 {
     private readonly MenuItem _owner;
+    private readonly VectorPath _rectPath = new(16);
 
     public MenuItem Owner => _owner;
     public IReadOnlyList<MenuItem> Items => _owner.Items;
@@ -207,12 +202,12 @@ public class MenuDropDown : VisualNode
         float startX = _owner.Bounds.ActualX;
         float startY = _owner.Bounds.ActualY + _owner.Bounds.DesiredHeight + 2f;
 
-        // Measure item widths
         float maxW = 210f;
-        var font = new Font(12f);
+        var font = FontCache.Get(12f);
 
-        foreach (var item in _owner.Items)
+        for (int i = 0; i < _owner.Items.Count; i++)
         {
+            var item = _owner.Items[i];
             if (item.IsSeparator) continue;
             float textW = font.MeasureText(item.Header.AsSpan());
             float scW = !string.IsNullOrEmpty(item.Shortcut) ? font.MeasureText(item.Shortcut.AsSpan()) + 24f : 0f;
@@ -220,8 +215,9 @@ public class MenuDropDown : VisualNode
         }
 
         float curY = startY + 4f;
-        foreach (var item in _owner.Items)
+        for (int i = 0; i < _owner.Items.Count; i++)
         {
+            var item = _owner.Items[i];
             float itemH = item.IsSeparator ? 8f : 26f;
             item.Bounds.ActualX = startX + 4f;
             item.Bounds.ActualY = curY;
@@ -242,8 +238,9 @@ public class MenuDropDown : VisualNode
         if (px >= Bounds.ActualX && px <= Bounds.ActualX + Bounds.DesiredWidth &&
             py >= Bounds.ActualY && py <= Bounds.ActualY + Bounds.DesiredHeight)
         {
-            foreach (var item in _owner.Items)
+            for (int i = 0; i < _owner.Items.Count; i++)
             {
+                var item = _owner.Items[i];
                 if (item.IsSeparator) continue;
                 if (px >= item.Bounds.ActualX && px <= item.Bounds.ActualX + item.Bounds.DesiredWidth &&
                     py >= item.Bounds.ActualY && py <= item.Bounds.ActualY + item.Bounds.DesiredHeight)
@@ -260,24 +257,15 @@ public class MenuDropDown : VisualNode
     {
         UpdateLayout();
 
-        float x = Bounds.ActualX;
-        float y = Bounds.ActualY;
-        float w = Bounds.DesiredWidth;
-        float h = Bounds.DesiredHeight;
+        _rectPath.Clear();
+        _rectPath.AddRoundedRect(Bounds.ActualX, Bounds.ActualY, Bounds.DesiredWidth, Bounds.DesiredHeight, 4f);
 
-        var rectPath = new VectorPath();
-        rectPath.AddRect(x, y, w, h);
+        canvas.FillPath(_rectPath, new Paint(BackgroundColor.ToRgba32(), PaintStyle.Fill));
+        canvas.DrawPath(_rectPath, new Paint(Color4.BorderColor.ToRgba32(), PaintStyle.Stroke, 1f));
 
-        // Draw background
-        canvas.FillPath(rectPath, new Paint(BackgroundColor.ToRgba32(), PaintStyle.Fill));
-
-        // Draw border
-        canvas.DrawPath(rectPath, new Paint(Color4.BorderColor.ToRgba32(), PaintStyle.Stroke, 1f));
-
-        // Draw items
-        foreach (var item in _owner.Items)
+        for (int i = 0; i < _owner.Items.Count; i++)
         {
-            item.Render(canvas);
+            _owner.Items[i].Render(canvas);
         }
     }
 }

@@ -36,6 +36,22 @@ internal static unsafe partial class User32
     public const uint WM_INPUT = 0x00FF;
     public const uint WM_KEYDOWN = 0x0100;
     public const uint WM_KEYUP = 0x0101;
+    public const uint WM_CHAR = 0x0102;
+    public const uint WM_IME_STARTCOMPOSITION = 0x010D;
+    public const uint WM_IME_ENDCOMPOSITION = 0x010E;
+    public const uint WM_IME_COMPOSITION = 0x010F;
+    public const uint WM_IME_SETCONTEXT = 0x0281;
+    public const uint WM_IME_NOTIFY = 0x0282;
+    public const uint WM_GETOBJECT = 0x003D;
+
+    public const int GWLP_USERDATA = -21;
+    public const uint QS_ALLINPUT = 0x04FF;
+    public const uint MWMO_INPUTAVAILABLE = 0x0004;
+    public const uint CF_UNICODETEXT = 13;
+    public const uint GMEM_MOVEABLE = 0x0002;
+    public const uint CFS_POINT = 0x0002;
+    public const uint GCS_COMPSTR = 0x0008;
+    public const uint GCS_RESULTSTR = 0x0800;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
@@ -49,6 +65,9 @@ internal static unsafe partial class User32
     public const uint WM_DPICHANGED = 0x02E0;
 
     public static readonly IntPtr IDC_ARROW = new(32512);
+    public static readonly IntPtr IDC_IBEAM = new(32513);
+    public static readonly IntPtr IDC_SIZEWE = new(32644);
+    public static readonly IntPtr IDC_SIZENS = new(32645);
     public static readonly IntPtr IDC_HAND = new(32649);
 
     public const uint RID_INPUT = 0x10000003;
@@ -228,6 +247,9 @@ internal static unsafe partial class User32
     public static partial bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
     [LibraryImport(DllName, SetLastError = true)]
+    public static partial IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [LibraryImport(DllName, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
@@ -312,4 +334,64 @@ internal static unsafe partial class User32
 
     [LibraryImport(DllName)]
     public static partial IntPtr SetCursor(IntPtr hCursor);
+
+    [LibraryImport(DllName)]
+    public static partial uint GetDpiForWindow(IntPtr hwnd);
+
+    [LibraryImport(DllName, EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    public static partial IntPtr GetWindowLongPtrW(IntPtr hWnd, int nIndex);
+
+    [LibraryImport(DllName, EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    public static partial IntPtr SetWindowLongPtrW(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    public static partial uint MsgWaitForMultipleObjectsEx(uint nCount, IntPtr* pHandles, uint dwMilliseconds, uint dwWakeMask, uint dwFlags);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool OpenClipboard(IntPtr hWndNewOwner);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool CloseClipboard();
+
+    [LibraryImport(DllName, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EmptyClipboard();
+
+    [LibraryImport(DllName, SetLastError = true)]
+    public static partial IntPtr GetClipboardData(uint uFormat);
+
+    [LibraryImport(DllName, SetLastError = true)]
+    public static partial IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+    [LibraryImport(DllName)]
+    public static partial short GetKeyState(int nVirtKey);
+}
+
+internal static unsafe partial class Imm32
+{
+    private const string DllName = "imm32.dll";
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct COMPOSITIONFORM
+    {
+        public uint dwStyle;
+        public User32.POINT ptCurrentPos;
+        public User32.RECT rcArea;
+    }
+
+    [LibraryImport(DllName)]
+    public static partial IntPtr ImmGetContext(IntPtr hWnd);
+
+    [LibraryImport(DllName)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ImmReleaseContext(IntPtr hWnd, IntPtr hIMC);
+
+    [LibraryImport(DllName)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ImmSetCompositionWindow(IntPtr hIMC, ref COMPOSITIONFORM lpCompForm);
+
+    [LibraryImport(DllName)]
+    public static partial int ImmGetCompositionStringW(IntPtr hIMC, uint dwIndex, void* lpBuf, uint dwBufLen);
 }

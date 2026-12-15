@@ -100,14 +100,25 @@ public class SwapchainTests
             return;
         }
 
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Throws<ArgumentException>(() => new VulkanSwapchain(new IntPtr(1), desc));
+        }
+
+        using var window = WindowFactory.CreateWindow(new WindowOptions { Width = 640, Height = 360, IsVisible = false });
+        if (window is HeadlessWindow || window.NativeHandle == IntPtr.Zero)
+        {
+            return;
+        }
+
         VulkanSwapchain vk;
         try
         {
-            vk = new VulkanSwapchain(new IntPtr(1), desc);
+            vk = new VulkanSwapchain(window, desc);
         }
         catch (InvalidOperationException)
         {
-            // Headless VM with Vulkan loader installed but zero ICD drivers (VK_ERROR_INCOMPATIBLE_DRIVER)
+            // Headless VM with Vulkan loader installed but zero ICD drivers
             return;
         }
 
@@ -115,14 +126,18 @@ public class SwapchainTests
         {
             Assert.Equal(640, vk.Width);
             Assert.Equal(360, vk.Height);
-            Assert.Equal(2, vk.BufferCount);
+            Assert.True(vk.BufferCount >= 2);
             Assert.NotEqual(IntPtr.Zero, vk.InstanceHandle);
-            Assert.Equal(IntPtr.Zero, vk.CurrentSemaphore);
+            Assert.NotEqual(0UL, vk.SurfaceHandle);
+            Assert.NotEqual(IntPtr.Zero, vk.NativeDevice);
+            Assert.NotEqual(IntPtr.Zero, vk.NativeQueue);
+            Assert.NotEqual(0UL, vk.SwapchainHandle);
+            Assert.NotEqual(IntPtr.Zero, vk.CurrentSemaphore);
 
             IntPtr img0 = vk.CurrentBackBuffer;
             Assert.NotEqual(IntPtr.Zero, img0);
 
-            // Verify CurrentBackBuffer is genuine writable native memory
+            // Verify CurrentBackBuffer is genuine writable native memory mapped from VkDeviceMemory
             Span<byte> span = new((void*)img0, (int)vk.BufferByteSize);
             span[0] = 0x12;
             span[^1] = 0x34;
@@ -130,7 +145,7 @@ public class SwapchainTests
             Assert.Equal(0x34, span[^1]);
 
             vk.Present(vsync: false);
-            Assert.Equal(VulkanInterop.VK_PRESENT_MODE_MAILBOX_KHR, vk.PresentMode);
+            Assert.NotEqual(VulkanInterop.VK_PRESENT_MODE_FIFO_KHR, vk.PresentMode);
 
             IntPtr img1 = vk.CurrentBackBuffer;
             Assert.NotEqual(img0, img1);
@@ -138,6 +153,15 @@ public class SwapchainTests
             vk.Present(vsync: true);
             Assert.Equal(VulkanInterop.VK_PRESENT_MODE_FIFO_KHR, vk.PresentMode);
             Assert.Equal(img0, vk.CurrentBackBuffer);
+
+            for (int f = 0; f < 5; f++)
+            {
+                Assert.True(vk.AcquireNativeTarget(out SwapchainNativeTarget target));
+                Assert.Equal(SwapchainBackend.Vulkan, target.Backend);
+                Assert.NotEqual(IntPtr.Zero, target.ResourceHandle);
+                Assert.NotEqual(IntPtr.Zero, target.ViewOrLayoutHandle);
+                vk.PresentNativeTarget(vsync: f == 0);
+            }
         }
     }
 
