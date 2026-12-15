@@ -2,6 +2,11 @@
 
 All notable changes to `Glacier.Desktop` are documented here.
 
+## v2.0.1
+
+- Updated upstream `Glacier.Graphics` and `Glacier.Plot` NuGet package dependencies to `2.0.0`.
+- Refreshed `docs/architecture.md`, `docs/manual.md`, and `docs/tutorials/01_getting_started.md` for `v2.0` GPU swapchains, Flex/Grid layout, OpenType text shaping, interactive widgets, and `2.0.0` dependencies.
+
 ## v2.0.0
 
 - **Dual-Path `IGpuSwapchain` & Real GPU Hardware Presentation**:

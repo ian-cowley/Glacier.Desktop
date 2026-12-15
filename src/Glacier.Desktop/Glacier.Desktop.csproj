@@ -16,7 +16,7 @@
 
     <!-- NuGet Package Properties -->
     <PackageId>Glacier.Desktop</PackageId>
-    <Version>2.0.0</Version>
+    <Version>2.0.1</Version>
     <PackageReleaseNotes>v2.0.0: Real D3D12/DXGI/DirectComposition and Vulkan WSI GPU swapchains, IGpuSwapchain native target contract, PerMonitorV2 fractional DPI, dirty-tracked retained visual tree, Taffy-grade Flex/Grid layout solver, pure C# OpenType/IME text stack, and full interactive widget kit.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier High-Performance Ecosystem</Company>
