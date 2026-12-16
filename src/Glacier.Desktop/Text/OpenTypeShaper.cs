@@ -148,7 +148,11 @@ public sealed class OpenTypeShaper : ITextShaper
 
     private static FontShapingTables GetOrParseTables(TrueTypeFont face, byte[] data)
     {
-        return s_tableCache.GetOrAdd(face, _ => ParseFontTables(data));
+        if (s_tableCache.TryGetValue(face, out FontShapingTables? cached))
+        {
+            return cached;
+        }
+        return s_tableCache.GetOrAdd(face, static (_, bytes) => ParseFontTables(bytes), data);
     }
 
     private static FontShapingTables ParseFontTables(byte[] data)
