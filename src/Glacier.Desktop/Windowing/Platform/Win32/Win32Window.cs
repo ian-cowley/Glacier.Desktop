@@ -15,7 +15,7 @@ using Glacier.Graphics;
 using Glacier.Graphics.Raster;
 
 /// <summary>
-/// Unified high-performance Win32 window implementation (<see cref="IDpiAwareWindow"/>) utilizing
+/// Unified high-performance Win32 window implementation (<see cref="IDpiAwareWindow"/>) using
 /// <c>[UnmanagedCallersOnly]</c> WNDPROC dispatch, source-generated <c>[LibraryImport]</c> P/Invokes,
 /// <c>PerMonitorV2</c> fractional DPI tracking, <c>WS_EX_NOREDIRECTIONBITMAP</c> DirectComposition support,
 /// Win32 IME/TSF caret positioning, and unified <see cref="UiInputRouter"/> event handling.
@@ -47,6 +47,8 @@ public sealed unsafe class Win32Window : IDpiAwareWindow
     private LinearFramebuffer? _framebuffer;
     private CpuGraphicsCanvas? _canvas;
     private byte* _bgraScratch;
+    private readonly object _paintLock = new();
+    private volatile bool _deferUnregisterOnDestroy;
     private int _surfaceWidth;
     private int _surfaceHeight;
     private Gdi32.BITMAPINFO _bmi;
@@ -272,6 +274,12 @@ public sealed unsafe class Win32Window : IDpiAwareWindow
                 if (msg == WM_NCDESTROY)
                 {
                     User32.SetWindowLongPtrW(hWnd, User32.GWLP_USERDATA, IntPtr.Zero);
+                    if (win._deferUnregisterOnDestroy && win._classRegistered && !string.IsNullOrEmpty(win._className) && win._hInstance != IntPtr.Zero)
+                    {
+                        User32.UnregisterClassW(win._className, win._hInstance);
+                        win._classRegistered = false;
+                        win._deferUnregisterOnDestroy = false;
+                    }
                     if (win._selfHandle.IsAllocated)
                     {
                         win._selfHandle.Free();
@@ -311,53 +319,57 @@ public sealed unsafe class Win32Window : IDpiAwareWindow
     {
         int w = Math.Max(1, width);
         int h = Math.Max(1, height);
-        if (_framebuffer != null && _canvas != null && _bgraScratch != null && _surfaceWidth == w && _surfaceHeight == h)
+        lock (_paintLock)
         {
-            return;
-        }
-
-        _canvas?.Dispose();
-        _canvas = null;
-        _framebuffer?.Dispose();
-        _framebuffer = null;
-
-        if (_bgraScratch != null)
-        {
-            NativeMemory.AlignedFree(_bgraScratch);
-            _bgraScratch = null;
-        }
-
-        _framebuffer = new LinearFramebuffer(w, h);
-        try
-        {
-            _canvas = new CpuGraphicsCanvas(_framebuffer);
-        }
-        catch
-        {
-            _framebuffer.Dispose();
-            _framebuffer = null;
-            throw;
-        }
-
-        nuint byteSize = checked((nuint)w * (nuint)h * 4u);
-        _bgraScratch = (byte*)NativeMemory.AlignedAlloc(byteSize, 64);
-        NativeMemory.Clear(_bgraScratch, byteSize);
-
-        _bmi = new Gdi32.BITMAPINFO
-        {
-            bmiHeader = new Gdi32.BITMAPINFOHEADER
+            if (_disposed) return;
+            if (_framebuffer != null && _canvas != null && _bgraScratch != null && _surfaceWidth == w && _surfaceHeight == h)
             {
-                biSize = (uint)sizeof(Gdi32.BITMAPINFOHEADER),
-                biWidth = w,
-                biHeight = -h,
-                biPlanes = 1,
-                biBitCount = 32,
-                biCompression = Gdi32.BI_RGB
+                return;
             }
-        };
 
-        _surfaceWidth = w;
-        _surfaceHeight = h;
+            _canvas?.Dispose();
+            _canvas = null;
+            _framebuffer?.Dispose();
+            _framebuffer = null;
+
+            if (_bgraScratch != null)
+            {
+                NativeMemory.AlignedFree(_bgraScratch);
+                _bgraScratch = null;
+            }
+
+            _framebuffer = new LinearFramebuffer(w, h);
+            try
+            {
+                _canvas = new CpuGraphicsCanvas(_framebuffer);
+            }
+            catch
+            {
+                _framebuffer.Dispose();
+                _framebuffer = null;
+                throw;
+            }
+
+            nuint byteSize = checked((nuint)w * (nuint)h * 4u);
+            _bgraScratch = (byte*)NativeMemory.AlignedAlloc(byteSize, 64);
+            NativeMemory.Clear(_bgraScratch, byteSize);
+
+            _bmi = new Gdi32.BITMAPINFO
+            {
+                bmiHeader = new Gdi32.BITMAPINFOHEADER
+                {
+                    biSize = (uint)sizeof(Gdi32.BITMAPINFOHEADER),
+                    biWidth = w,
+                    biHeight = -h,
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = Gdi32.BI_RGB
+                }
+            };
+
+            _surfaceWidth = w;
+            _surfaceHeight = h;
+        }
     }
 
     public void RenderFrame()
@@ -457,18 +469,21 @@ public sealed unsafe class Win32Window : IDpiAwareWindow
 
     private void BlitFramebufferToDc(IntPtr hdc)
     {
-        if (_framebuffer == null || _bgraScratch == null) return;
-
-        ReadOnlySpan<byte> rgba = _framebuffer.AsByteSpan();
-        var bgra = new Span<byte>(_bgraScratch, rgba.Length);
-        ConvertRgbaToBgra(rgba, bgra);
-
-        fixed (Gdi32.BITMAPINFO* pBmi = &_bmi)
+        lock (_paintLock)
         {
-            Gdi32.SetDIBitsToDevice(
-                hdc, 0, 0, (uint)_surfaceWidth, (uint)_surfaceHeight,
-                0, 0, 0, (uint)_surfaceHeight,
-                _bgraScratch, pBmi, Gdi32.DIB_RGB_COLORS);
+            if (_disposed || _framebuffer == null || _bgraScratch == null) return;
+
+            ReadOnlySpan<byte> rgba = _framebuffer.AsByteSpan();
+            var bgra = new Span<byte>(_bgraScratch, rgba.Length);
+            ConvertRgbaToBgra(rgba, bgra);
+
+            fixed (Gdi32.BITMAPINFO* pBmi = &_bmi)
+            {
+                Gdi32.SetDIBitsToDevice(
+                    hdc, 0, 0, (uint)_surfaceWidth, (uint)_surfaceHeight,
+                    0, 0, 0, (uint)_surfaceHeight,
+                    _bgraScratch, pBmi, Gdi32.DIB_RGB_COLORS);
+            }
         }
     }
 
@@ -590,7 +605,7 @@ public sealed unsafe class Win32Window : IDpiAwareWindow
                 break;
 
             case User32.WM_PAINT:
-                if (!_useDirectComposition && _framebuffer != null && _bgraScratch != null)
+                if (!_useDirectComposition)
                 {
                     User32.BeginPaint(hWnd, out User32.PAINTSTRUCT ps);
                     if (ps.hdc != IntPtr.Zero)
@@ -1004,29 +1019,33 @@ public sealed unsafe class Win32Window : IDpiAwareWindow
             else
             {
                 destroyedOnCreatorThread = false;
+                _deferUnregisterOnDestroy = true;
                 User32.PostMessageW(hwnd, User32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 _hWnd = IntPtr.Zero;
             }
         }
 
-        if (_bgraScratch != null)
+        lock (_paintLock)
         {
-            NativeMemory.AlignedFree(_bgraScratch);
-            _bgraScratch = null;
+            if (_bgraScratch != null)
+            {
+                NativeMemory.AlignedFree(_bgraScratch);
+                _bgraScratch = null;
+            }
+
+            if (disposing)
+            {
+                _canvas?.Dispose();
+                _canvas = null;
+                _framebuffer?.Dispose();
+                _framebuffer = null;
+            }
         }
 
-        if (disposing)
+        if (disposing && destroyedOnCreatorThread && _classRegistered && !string.IsNullOrEmpty(_className) && _hInstance != IntPtr.Zero)
         {
-            _canvas?.Dispose();
-            _canvas = null;
-            _framebuffer?.Dispose();
-            _framebuffer = null;
-
-            if (destroyedOnCreatorThread && _classRegistered && !string.IsNullOrEmpty(_className) && _hInstance != IntPtr.Zero)
-            {
-                User32.UnregisterClassW(_className, _hInstance);
-                _classRegistered = false;
-            }
+            User32.UnregisterClassW(_className, _hInstance);
+            _classRegistered = false;
         }
     }
 

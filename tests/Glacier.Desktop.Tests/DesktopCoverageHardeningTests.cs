@@ -244,7 +244,7 @@ public sealed class DesktopCoverageHardeningTests
         {
             SourceDataFrame = df,
             Width = 900f,
-            Height = 100f, // Small viewport to ensure scrollable range
+            Height = 100f, // Small viewport to guarantee scrollable range
             HeaderHeight = 30f,
             RowHeight = 25f
         };

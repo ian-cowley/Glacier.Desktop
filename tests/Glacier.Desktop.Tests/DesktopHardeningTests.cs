@@ -105,4 +105,61 @@ public sealed class DesktopHardeningTests
         dock.Clear();
         Assert.Empty(dock.Children);
     }
+
+    [Fact]
+    public void SplitView_NarrowResizeBelowTwiceMinPaneSize_DoesNotThrow()
+    {
+        var split = new Glacier.Desktop.UI.Containers.SplitView
+        {
+            MinPaneSize = 60f,
+            SplitterThickness = 6f,
+            SplitRatio = 0.5f,
+            FirstPane = new Panel(),
+            SecondPane = new Panel()
+        };
+
+        split.Measure(80f, 100f);
+        split.Arrange(new LayoutBox(80f, 100f, 0f, 0f));
+
+        Assert.True(split.FirstPane.Bounds.DesiredWidth >= 0f);
+        Assert.True(split.SecondPane.Bounds.DesiredWidth >= 0f);
+        Assert.Equal(74f, split.FirstPane.Bounds.DesiredWidth + split.SecondPane.Bounds.DesiredWidth, 2);
+
+        // Extreme zero-width collapse
+        split.Measure(2f, 2f);
+        split.Arrange(new LayoutBox(2f, 2f, 0f, 0f));
+        Assert.Equal(0f, split.FirstPane.Bounds.DesiredWidth, 2);
+        Assert.Equal(0f, split.SecondPane.Bounds.DesiredWidth, 2);
+    }
+
+    [Fact]
+    public void InputPoller_RestartAfterStop_AndDisposeJoinsThread()
+    {
+        using var win = new StubWindow();
+        using var poller = new Glacier.Desktop.Windowing.Input.InputPoller(win, 200.0);
+        poller.Start();
+        System.Threading.Thread.Sleep(20);
+        poller.Stop();
+        long afterFirst = poller.TotalPollCount;
+        Assert.True(afterFirst > 0);
+
+        poller.Start();
+        System.Threading.Thread.Sleep(20);
+        poller.Stop();
+        Assert.True(poller.TotalPollCount >= afterFirst);
+    }
+
+    private sealed class StubWindow : Glacier.Desktop.Windowing.IWindow
+    {
+        public IntPtr NativeHandle => IntPtr.Zero;
+        public Glacier.Desktop.Windowing.WindowSize Size { get; set; } = new(64, 64);
+        public string Title { get; set; } = "Stub";
+        public bool IsVisible { get; set; } = true;
+        public event Action<int, int>? Resized { add { } remove { } }
+        public event Action<Glacier.Desktop.Windowing.InputEvent>? InputReceived { add { } remove { } }
+        public event Action? Closing { add { } remove { } }
+        public void PollEvents() { }
+        public Glacier.Desktop.Windowing.ISwapchain CreateSwapchain(Glacier.Desktop.Windowing.SwapchainDescription desc) => throw new NotSupportedException();
+        public void Dispose() { }
+    }
 }

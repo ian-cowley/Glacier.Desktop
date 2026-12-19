@@ -49,13 +49,20 @@ public class SplitView : VisualNode
         throw new ArgumentOutOfRangeException(nameof(index));
     }
 
+    private float ComputeFirstSize(float usable)
+    {
+        float minFirst = MathF.Min(MinPaneSize, usable * 0.5f);
+        float maxFirst = MathF.Max(minFirst, usable - minFirst);
+        return Math.Clamp(usable * SplitRatio, minFirst, maxFirst);
+    }
+
     public override void Measure(float availableWidth, float availableHeight)
     {
         base.Measure(availableWidth, availableHeight);
         float w = Bounds.DesiredWidth;
         float h = Bounds.DesiredHeight;
         float usable = MathF.Max(0f, (Orientation == SplitOrientation.Horizontal ? w : h) - SplitterThickness);
-        float firstSize = Math.Clamp(usable * SplitRatio, MathF.Min(MinPaneSize, usable * 0.5f), MathF.Max(0f, usable - MinPaneSize));
+        float firstSize = ComputeFirstSize(usable);
         float secondSize = MathF.Max(0f, usable - firstSize);
 
         if (Orientation == SplitOrientation.Horizontal)
@@ -78,7 +85,7 @@ public class SplitView : VisualNode
         float w = Bounds.DesiredWidth;
         float h = Bounds.DesiredHeight;
         float usable = MathF.Max(0f, (Orientation == SplitOrientation.Horizontal ? w : h) - SplitterThickness);
-        float firstSize = Math.Clamp(usable * SplitRatio, MathF.Min(MinPaneSize, usable * 0.5f), MathF.Max(0f, usable - MinPaneSize));
+        float firstSize = ComputeFirstSize(usable);
         float secondSize = MathF.Max(0f, usable - firstSize);
 
         if (Orientation == SplitOrientation.Horizontal)
@@ -96,7 +103,7 @@ public class SplitView : VisualNode
     private bool IsOverSplitter(float px, float py)
     {
         float usable = MathF.Max(0f, (Orientation == SplitOrientation.Horizontal ? Bounds.DesiredWidth : Bounds.DesiredHeight) - SplitterThickness);
-        float firstSize = Math.Clamp(usable * SplitRatio, MathF.Min(MinPaneSize, usable * 0.5f), MathF.Max(0f, usable - MinPaneSize));
+        float firstSize = ComputeFirstSize(usable);
 
         if (Orientation == SplitOrientation.Horizontal)
         {
