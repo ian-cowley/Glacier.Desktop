@@ -8,7 +8,7 @@ using System.Threading;
 
 /// <summary>
 /// High-performance lock-free Single-Producer Single-Consumer (SPSC) ring buffer for audio samples.
-/// Utilizes 128-byte cache-line isolation to eliminate false sharing between producer and consumer threads.
+/// Uses 128-byte cache-line isolation to eliminate false sharing between producer and consumer threads.
 /// </summary>
 public sealed class SpscAudioRingBuffer
 {

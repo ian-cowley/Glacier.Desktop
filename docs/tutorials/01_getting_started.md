@@ -62,6 +62,7 @@ window.Step(1f / 60f);
 
 ## Step 4: Next Stops
 
+- Read [Tutorial 02: v2.0.0 Architecture Deep Dive](02_v2_deep_dive.md) for `IGpuSwapchain` D3D12/Vulkan targets, `FlexLayoutEngine`/`GridLayoutEngine`, OpenType/IME shaping, and `0 B` widget allocation probes.
 - Read [`docs/manual.md`](../manual.md) for `GridPanel`, `ScrollView`, `FlexLayoutEngine`, `OpenTypeShaper`, `IGpuSwapchain`, `InputPoller`, and `AudioFactory`.
 - Read [`docs/architecture.md`](../architecture.md) for `D3D12Swapchain`/`VulkanSwapchain`/`MetalSwapchain`, Kogge-Stone SIMD prefix scans, and `PerMonitorV2` DPI scaling.
 - Read [`docs/benchmarks.md`](../benchmarks.md) for `v2.0` Release workstation measurements and Native AOT validation results.

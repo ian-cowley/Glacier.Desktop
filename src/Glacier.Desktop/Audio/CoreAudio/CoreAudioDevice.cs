@@ -223,22 +223,33 @@ public sealed unsafe partial class CoreAudioDevice : IAudioDevice
         if (_disposed) return;
         _disposed = true;
 
+        bool safeToFreeHandle = true;
         if (_audioUnit != IntPtr.Zero)
         {
+            safeToFreeHandle = false;
             try
             {
-                AudioOutputUnitStop(_audioUnit);
-                AudioUnitUninitialize(_audioUnit);
-                AudioComponentInstanceDispose(_audioUnit);
+                int stopStatus = AudioOutputUnitStop(_audioUnit);
+                int uninitStatus = AudioUnitUninitialize(_audioUnit);
+                int disposeStatus = AudioComponentInstanceDispose(_audioUnit);
+                safeToFreeHandle = stopStatus == 0 && uninitStatus == 0 && disposeStatus == 0;
+                if (!safeToFreeHandle)
+                {
+                    System.Diagnostics.Trace.TraceWarning(
+                        $"[CoreAudioDevice] Native AudioUnit teardown returned non-zero (stop={stopStatus}, uninit={uninitStatus}, dispose={disposeStatus}); retaining GCHandle to prevent callback UAF.");
+                }
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or DllNotFoundException or EntryPointNotFoundException or InvalidOperationException or ObjectDisposedException)
             {
                 System.Diagnostics.Trace.TraceWarning($"[CoreAudioDevice] Native AudioUnit dispose failed: {ex.Message}");
             }
-            _audioUnit = IntPtr.Zero;
+            if (safeToFreeHandle)
+            {
+                _audioUnit = IntPtr.Zero;
+            }
         }
 
-        if (_selfHandle.IsAllocated)
+        if (safeToFreeHandle && _selfHandle.IsAllocated)
         {
             _selfHandle.Free();
         }

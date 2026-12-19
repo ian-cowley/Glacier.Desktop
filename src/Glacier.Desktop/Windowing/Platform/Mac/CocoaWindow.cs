@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using Glacier.Desktop.Windowing.Swapchain;
 
 /// <summary>
-/// Native macOS Cocoa window implementation utilizing pure C# Objective-C runtime dispatch via libobjc.A.dylib.
+/// Native macOS Cocoa window implementation using pure C# Objective-C runtime dispatch via libobjc.A.dylib.
 /// </summary>
 public sealed class CocoaWindow : IWindow
 {
