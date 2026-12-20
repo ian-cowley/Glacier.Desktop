@@ -5,7 +5,9 @@ using Glacier.Desktop.Layout;
 using Glacier.Desktop.UI;
 using Glacier.Graphics;
 using Glacier.Graphics.Codecs.Png;
+using Glacier.Graphics.Compute;
 using Glacier.Graphics.Raster;
+using Glacier.Graphics.Vector;
 using Glacier.Desktop.Windowing.Platform;
 
 /// <summary>
@@ -16,6 +18,7 @@ public sealed unsafe class GlacierGraphicsRenderer : IWindowRenderer
 {
     private LinearFramebuffer _framebuffer;
     private CpuGraphicsCanvas _canvas;
+    private SparseStripRasterizer? _sparseStripRasterizer;
     private readonly ISwapchain? _swapchain;
     private readonly bool _ownsSwapchain;
     private float _dpiScale = 1.0f;
@@ -29,17 +32,46 @@ public sealed unsafe class GlacierGraphicsRenderer : IWindowRenderer
         set => _dpiScale = Math.Clamp(value, 0.5f, 4.0f);
     }
 
+    /// <summary>
+    /// Gets or sets the software rasterizer backend used by the underlying <see cref="CpuGraphicsCanvas"/>.
+    /// Defaults to <see cref="CpuRasterizerMode.ScanlineSimd"/> and is preserved across <see cref="Resize"/>.
+    /// </summary>
+    public CpuRasterizerMode RasterizerMode
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _canvas.RasterizerMode;
+        }
+        set
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _canvas.RasterizerMode = value;
+        }
+    }
+
     public long RenderedFrameCount { get; private set; }
     public LinearFramebuffer Framebuffer => _framebuffer;
     public IGraphicsCanvas Canvas => _canvas;
     public ISwapchain? Swapchain => _swapchain;
 
     public GlacierGraphicsRenderer(int width = 1280, int height = 800, ISwapchain? swapchain = null, bool ownsSwapchain = false)
+        : this(width, height, swapchain, ownsSwapchain, CpuRasterizerMode.ScanlineSimd)
     {
+    }
+
+    public GlacierGraphicsRenderer(int width, int height, CpuRasterizerMode rasterizerMode)
+        : this(width, height, null, false, rasterizerMode)
+    {
+    }
+
+    public GlacierGraphicsRenderer(int width, int height, ISwapchain? swapchain, bool ownsSwapchain, CpuRasterizerMode rasterizerMode)
+    {
+        ValidateRasterizerMode(rasterizerMode);
         Width = Math.Max(1, width);
         Height = Math.Max(1, height);
         _framebuffer = new LinearFramebuffer(Width, Height);
-        _canvas = new CpuGraphicsCanvas(_framebuffer);
+        _canvas = new CpuGraphicsCanvas(_framebuffer, rasterizerMode);
         _swapchain = swapchain;
         _ownsSwapchain = ownsSwapchain;
         if (swapchain is IGpuSwapchain gpu)
@@ -55,13 +87,65 @@ public sealed unsafe class GlacierGraphicsRenderer : IWindowRenderer
         int h = Math.Max(1, height);
         if (w == Width && h == Height) return;
 
+        CpuRasterizerMode currentMode = _canvas.RasterizerMode;
         _canvas.Dispose();
         _framebuffer.Dispose();
         Width = w;
         Height = h;
         _framebuffer = new LinearFramebuffer(w, h);
-        _canvas = new CpuGraphicsCanvas(_framebuffer);
+        _canvas = new CpuGraphicsCanvas(_framebuffer, currentMode);
         _swapchain?.Resize(w, h);
+    }
+
+    /// <summary>
+    /// Compiles a <see cref="VectorPath"/> into a reusable Vello-style <see cref="SparseStripScene"/>
+    /// sized to the current backing framebuffer dimensions.
+    /// </summary>
+    public SparseStripScene CompileSparseStripScene(
+        VectorPath path,
+        WindingRule rule = WindingRule.NonZero,
+        float flattenTolerance = 0.25f)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(path);
+        if (!float.IsFinite(flattenTolerance) || flattenTolerance <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(flattenTolerance), flattenTolerance, "Flatten tolerance must be finite and positive.");
+        }
+
+        return (_sparseStripRasterizer ??= new SparseStripRasterizer()).BuildScene(
+            path,
+            Width,
+            Height,
+            rule,
+            flattenTolerance);
+    }
+
+    /// <summary>
+    /// Executes a precompiled <see cref="SparseStripScene"/> directly onto the backing framebuffer,
+    /// reusing the renderer's single <see cref="SparseStripRasterizer"/> instance.
+    /// </summary>
+    public void RenderSparseStripScene(
+        SparseStripScene scene,
+        Rgba32 color,
+        RectF? clipRect = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(scene);
+
+        (_sparseStripRasterizer ??= new SparseStripRasterizer()).ExecuteScene(
+            _framebuffer,
+            scene,
+            color,
+            clipRect);
+    }
+
+    private static void ValidateRasterizerMode(CpuRasterizerMode mode)
+    {
+        if (mode is not (CpuRasterizerMode.ScanlineSimd or CpuRasterizerMode.TileCompute or CpuRasterizerMode.SparseStripRle))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unsupported CPU rasterizer mode.");
+        }
     }
 
     public void BeginFrame()
