@@ -1,6 +1,7 @@
 ﻿namespace Glacier.Desktop.Windowing.Swapchain.Metal;
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Glacier.Desktop.Windowing.Platform.Mac;
@@ -8,7 +9,7 @@ using Glacier.Desktop.Windowing.Platform.Win32;
 
 /// <summary>
 /// Apple Metal presentation swapchain acquiring <c>MTLDevice</c> + <c>MTLCommandQueue</c>,
-/// configuring <c>CAMetalLayer</c>, acquiring real <c>CAMetalDrawable</c> targets,
+/// configuring <c>CAMetalLayer</c>, acquiring retained <c>CAMetalDrawable</c> targets,
 /// and committing <c>MTLCommandBuffer</c> presentation. Hardware-gated to macOS and iOS.
 /// </summary>
 public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
@@ -19,6 +20,7 @@ public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
     private const string MetalFramework = "/System/Library/Frameworks/Metal.framework/Metal";
 
     [LibraryImport(MetalFramework)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     private static partial IntPtr MTLCreateSystemDefaultDevice();
 
     private readonly SwapchainDescription _description;
@@ -93,8 +95,7 @@ public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
         _commandQueue = LibObjC.objc_msgSend(_mtlDevice, newQueueSel);
         if (_commandQueue == IntPtr.Zero)
         {
-            IntPtr releaseSel = LibObjC.sel_registerName("release");
-            LibObjC.objc_msgSend(_mtlDevice, releaseSel);
+            LibObjC.objc_release(_mtlDevice);
             _mtlDevice = IntPtr.Zero;
             throw new InvalidOperationException("Failed to create MTLCommandQueue from system MTLDevice.");
         }
@@ -167,27 +168,44 @@ public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
             throw new InvalidOperationException("A Metal drawable is already acquired for this frame.");
         }
 
-        _acquiredDrawable = LibObjC.objc_msgSend(_metalLayer, LibObjC.sel_registerName("nextDrawable"));
-        if (_acquiredDrawable == IntPtr.Zero)
+        IntPtr pool = LibObjC.objc_autoreleasePoolPush();
+        try
         {
-            target = default;
-            return false;
-        }
+            IntPtr drawable = LibObjC.objc_msgSend(_metalLayer, LibObjC.sel_registerName("nextDrawable"));
+            if (drawable == IntPtr.Zero)
+            {
+                target = default;
+                return false;
+            }
 
-        _acquiredTexture = LibObjC.objc_msgSend(_acquiredDrawable, LibObjC.sel_registerName("texture"));
-        _nativeTargetAcquired = true;
-        target = new SwapchainNativeTarget(
-            Backend: SwapchainBackend.Metal,
-            ResourceHandle: _acquiredTexture,
-            ViewOrLayoutHandle: _acquiredDrawable,
-            BackBufferIndex: (uint)_currentDrawableIndex,
-            Width: _width,
-            Height: _height,
-            PixelFormat: _pixelFormat,
-            ColorSpace: _colorSpace,
-            WaitSemaphore: IntPtr.Zero,
-            SignalSemaphore: IntPtr.Zero);
-        return true;
+            IntPtr texture = LibObjC.objc_msgSend(drawable, LibObjC.sel_registerName("texture"));
+            if (texture == IntPtr.Zero)
+            {
+                target = default;
+                return false;
+            }
+
+            // Retain both so they survive renderer-local autorelease pools until PresentNativeTarget releases them.
+            _acquiredDrawable = LibObjC.objc_retain(drawable);
+            _acquiredTexture = LibObjC.objc_retain(texture);
+            _nativeTargetAcquired = true;
+            target = new SwapchainNativeTarget(
+                Backend: SwapchainBackend.Metal,
+                ResourceHandle: _acquiredTexture,
+                ViewOrLayoutHandle: _acquiredDrawable,
+                BackBufferIndex: (uint)_currentDrawableIndex,
+                Width: _width,
+                Height: _height,
+                PixelFormat: _pixelFormat,
+                ColorSpace: _colorSpace,
+                WaitSemaphore: IntPtr.Zero,
+                SignalSemaphore: IntPtr.Zero);
+            return true;
+        }
+        finally
+        {
+            LibObjC.objc_autoreleasePoolPop(pool);
+        }
     }
 
     public void PresentNativeTarget(bool vsync = true, ReadOnlySpan<RectI> dirtyRects = default)
@@ -198,23 +216,44 @@ public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
             throw new InvalidOperationException("No Metal drawable is currently acquired.");
         }
 
-        if (OperatingSystem.IsMacOS())
+        IntPtr pool = LibObjC.objc_autoreleasePoolPush();
+        try
         {
-            LibObjC.objc_msgSend(_metalLayer, LibObjC.sel_registerName("setDisplaySyncEnabled:"), (byte)(vsync ? 1 : 0));
+            if (OperatingSystem.IsMacOS())
+            {
+                LibObjC.objc_msgSend(_metalLayer, LibObjC.sel_registerName("setDisplaySyncEnabled:"), (byte)(vsync ? 1 : 0));
+            }
+
+            IntPtr cmdBuf = LibObjC.objc_msgSend(_commandQueue, LibObjC.sel_registerName("commandBuffer"));
+            if (cmdBuf != IntPtr.Zero)
+            {
+                LibObjC.objc_msgSend(cmdBuf, LibObjC.sel_registerName("presentDrawable:"), _acquiredDrawable);
+                LibObjC.objc_msgSend(cmdBuf, LibObjC.sel_registerName("commit"));
+            }
+        }
+        finally
+        {
+            ReleaseAcquiredDrawable();
+            LibObjC.objc_autoreleasePoolPop(pool);
         }
 
-        IntPtr cmdBuf = LibObjC.objc_msgSend(_commandQueue, LibObjC.sel_registerName("commandBuffer"));
-        if (cmdBuf != IntPtr.Zero)
-        {
-            LibObjC.objc_msgSend(cmdBuf, LibObjC.sel_registerName("presentDrawable:"), _acquiredDrawable);
-            LibObjC.objc_msgSend(cmdBuf, LibObjC.sel_registerName("commit"));
-        }
-
-        _acquiredDrawable = IntPtr.Zero;
-        _acquiredTexture = IntPtr.Zero;
-        _nativeTargetAcquired = false;
         _currentDrawableIndex = (_currentDrawableIndex + 1) % _stagingBuffers.Length;
         _presentCount++;
+    }
+
+    private void ReleaseAcquiredDrawable()
+    {
+        if (_acquiredTexture != IntPtr.Zero)
+        {
+            LibObjC.objc_release(_acquiredTexture);
+            _acquiredTexture = IntPtr.Zero;
+        }
+        if (_acquiredDrawable != IntPtr.Zero)
+        {
+            LibObjC.objc_release(_acquiredDrawable);
+            _acquiredDrawable = IntPtr.Zero;
+        }
+        _nativeTargetAcquired = false;
     }
 
     public void Present(bool vsync = true)
@@ -265,9 +304,7 @@ public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
             throw new ArgumentOutOfRangeException(nameof(width), "Dimensions must be positive.");
         }
 
-        _nativeTargetAcquired = false;
-        _acquiredDrawable = IntPtr.Zero;
-        _acquiredTexture = IntPtr.Zero;
+        ReleaseAcquiredDrawable();
         _width = width;
         _height = height;
         AllocateStagingBuffers(width, height);
@@ -280,6 +317,8 @@ public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
     {
         if (_disposed) return;
         _disposed = true;
+
+        ReleaseAcquiredDrawable();
 
         for (int i = 0; i < _stagingBuffers.Length; i++)
         {
@@ -296,15 +335,14 @@ public sealed unsafe partial class MetalSwapchain : IGpuSwapchain
             _bgraScratch = IntPtr.Zero;
         }
 
-        IntPtr releaseSel = LibObjC.sel_registerName("release");
         if (_commandQueue != IntPtr.Zero)
         {
-            LibObjC.objc_msgSend(_commandQueue, releaseSel);
+            LibObjC.objc_release(_commandQueue);
             _commandQueue = IntPtr.Zero;
         }
         if (_mtlDevice != IntPtr.Zero)
         {
-            LibObjC.objc_msgSend(_mtlDevice, releaseSel);
+            LibObjC.objc_release(_mtlDevice);
             _mtlDevice = IntPtr.Zero;
         }
 
