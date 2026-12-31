@@ -16,8 +16,9 @@
 
     <!-- NuGet Package Properties -->
     <PackageId>Glacier.Desktop</PackageId>
-    <Version>2.1.0</Version>
-    <PackageReleaseNotes>v2.1.0: Added FlashCuaDesktopBridge translating FlashCUA RIL GUI actions directly into HeadlessWindow InputEvents and UiInputRouter dispatch for pure .NET 10 AI-driven UI automation.
+    <Version>2.2.0</Version>
+    <PackageReleaseNotes>v2.2.0: Glacier.Desk hard safety rails: added MouseTakeoverGuard (physical cursor kill-switch), DeskActionPolicyGate (fail-closed classifier with single-use SHA-256-bound expiring approval tokens), DeskActionUndoJournal (bounded rollback stack with deterministic inverse RIL hooks), DeskVoiceTriggerGuard (push-to-talk default, RMS/dBFS/ZCR VAD, loopback/music suppression, idle auto-mute, action/token circuit breaker), and guarded FlashCuaDesktopBridge dispatch methods.
+v2.1.0: Added FlashCuaDesktopBridge translating FlashCUA RIL GUI actions directly into HeadlessWindow InputEvents and UiInputRouter dispatch for pure .NET 10 AI-driven UI automation.
 v2.0.2: Integrate Glacier.Graphics 2.0.2 sparse-strip RLE rasterizer mode (CpuRasterizerMode.SparseStripRle, including partial-alpha backdrop gap fix), retained SparseStripScene compile/render helpers on GlacierGraphicsRenderer, RasterizerMode preservation across Resize on GlacierGraphicsRenderer and HeadlessWindowRenderer, and Glacier.Polaris 1.2.10.</PackageReleaseNotes>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier High-Performance Ecosystem</Company>

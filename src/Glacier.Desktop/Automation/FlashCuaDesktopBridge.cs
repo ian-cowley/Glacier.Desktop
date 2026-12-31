@@ -195,6 +195,96 @@ public sealed class FlashCuaDesktopBridge
         }
     }
 
+    public async Task<FlashCuaDispatchResult> DispatchGuardedToHeadlessWindowAsync(
+        HeadlessWindow window,
+        string rawAction,
+        MouseTakeoverGuard? takeoverGuard = null,
+        DeskActionPolicyGate? policyGate = null,
+        DeskActionUndoJournal? undoJournal = null,
+        string? approvalToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (takeoverGuard is not null && takeoverGuard.IsTripped)
+            return Fail(ExtractVerbSafe(rawAction), takeoverGuard.TripReason ?? "Mouse takeover kill-switch is tripped.");
+
+        if (policyGate is not null)
+        {
+            DeskPolicyDecision decision = policyGate.Evaluate(rawAction, approvalToken, consumeToken: true);
+            if (!decision.IsAllowed)
+                return Fail(ExtractVerbSafe(rawAction), $"Policy {decision.Risk} ({decision.RuleId}): {decision.Reason}");
+        }
+
+        using MouseTakeoverGuard.InjectedMoveScope scope = TryBeginInjectedScope(
+            takeoverGuard,
+            rawAction,
+            Math.Max(1, window.Size.Width),
+            Math.Max(1, window.Size.Height));
+
+        FlashCuaDispatchResult result = await DispatchToHeadlessWindowAsync(window, rawAction, cancellationToken).ConfigureAwait(false);
+        if (result.Ok && !result.IsDone && undoJournal is not null)
+            undoJournal.Record(result.Verb, rawAction, target: window.Title);
+        return result;
+    }
+
+    public async Task<FlashCuaDispatchResult> DispatchGuardedToRouterAsync(
+        UiInputRouter router,
+        VisualNode? root,
+        int viewportWidth,
+        int viewportHeight,
+        string rawAction,
+        MouseTakeoverGuard? takeoverGuard = null,
+        DeskActionPolicyGate? policyGate = null,
+        DeskActionUndoJournal? undoJournal = null,
+        string? approvalToken = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(router);
+
+        if (takeoverGuard is not null && takeoverGuard.IsTripped)
+            return Fail(ExtractVerbSafe(rawAction), takeoverGuard.TripReason ?? "Mouse takeover kill-switch is tripped.");
+
+        if (policyGate is not null)
+        {
+            DeskPolicyDecision decision = policyGate.Evaluate(rawAction, approvalToken, consumeToken: true);
+            if (!decision.IsAllowed)
+                return Fail(ExtractVerbSafe(rawAction), $"Policy {decision.Risk} ({decision.RuleId}): {decision.Reason}");
+        }
+
+        using MouseTakeoverGuard.InjectedMoveScope scope = TryBeginInjectedScope(
+            takeoverGuard,
+            rawAction,
+            Math.Max(1, viewportWidth),
+            Math.Max(1, viewportHeight));
+
+        FlashCuaDispatchResult result = await DispatchToRouterAsync(router, root, viewportWidth, viewportHeight, rawAction, cancellationToken).ConfigureAwait(false);
+        if (result.Ok && !result.IsDone && undoJournal is not null)
+            undoJournal.Record(result.Verb, rawAction);
+        return result;
+    }
+
+    private MouseTakeoverGuard.InjectedMoveScope TryBeginInjectedScope(
+        MouseTakeoverGuard? guard,
+        string rawAction,
+        int viewportWidth,
+        int viewportHeight)
+    {
+        if (guard is null || !TrySplitAction(rawAction, out string verb, out string args, out _))
+            return default;
+
+        if (verb is "move" or "click" or "right_click" or "double_click" && TryParsePair(args, out int x, out int y))
+            return guard.BeginInjectedMove(ScaleX(x, viewportWidth), ScaleY(y, viewportHeight));
+
+        if (verb == "drag" && TryParseQuad(args, out _, out _, out int x2, out int y2))
+            return guard.BeginInjectedMove(ScaleX(x2, viewportWidth), ScaleY(y2, viewportHeight));
+
+        return default;
+    }
+
+    private static string ExtractVerbSafe(string? rawAction) =>
+        TrySplitAction(rawAction, out string verb, out _, out _) ? verb : string.Empty;
+
     private float ScaleX(int x, int viewportWidth) => Math.Clamp(x / (float)_coordinateWidth, 0f, 1f) * viewportWidth;
     private float ScaleY(int y, int viewportHeight) => Math.Clamp(y / (float)_coordinateHeight, 0f, 1f) * viewportHeight;
     private ulong NextTs() => Interlocked.Increment(ref _timestampNs);
