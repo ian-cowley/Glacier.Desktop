@@ -2,6 +2,22 @@
 
 All notable changes to `Glacier.Desktop` are documented here.
 
+## v2.3.0 (2027-01-01)
+
+- **`Glacier.Desk` Live Native AOT OS Drivers (`PR #34`):** Added `IScreenCapturer`, `IOsInputDriver`, fail-closed `GuardedOsInputDriver` (`DryRun=true` and `AllowLiveOsInjection=false` defaults, live cursor `MouseTakeoverGuard`, `DeskActionPolicyGate`, `DeskActionUndoJournal`), `Win32ScreenCapturer` (zero-reflection COM vtable DXGI 1.2 Desktop Duplication with `AccumulatedFrames` guard + GDI `BitBlt`/`GetDIBits` fallback), `Win32InputDriver` (`user32.dll` `GetCursorPos` + `SendInput`), and macOS `MacOsScreenCapturer` + `MacOsInputDriver` (AAPCS64-safe `CGEventCreateScrollWheelEvent2`). Verified live non-destructive Win11 `2560x1600` capture (DXGI `15.03 ms`, `141/141` Release tests, `0` AOT/Trim warnings).
+
+## v2.2.0 (2026-12-31)
+
+- **`Glacier.Desk` Hard Safety Rails (`PR #32`):** Added `MouseTakeoverGuard` (physical cursor kill-switch), `DeskActionPolicyGate` (fail-closed classifier with single-use SHA-256-bound expiring approval tokens), `DeskActionUndoJournal` (bounded rollback stack with deterministic inverse RIL hooks), `DeskVoiceTriggerGuard` (push-to-talk default, RMS/dBFS/ZCR VAD, loopback/music suppression, idle auto-mute, action/token circuit breaker), and guarded `FlashCuaDesktopBridge` dispatch methods.
+
+## v2.1.0 (2026-12-30)
+
+- **`FlashCuaDesktopBridge` (`PR #30`):** Translates FlashCUA RIL GUI actions directly into `HeadlessWindow` `InputEvents` and `UiInputRouter` dispatch for pure `.NET 10` AI-driven UI automation.
+
+## v2.0.2 (2026-12-24)
+
+- Integrated `Glacier.Graphics 2.0.2` sparse-strip RLE rasterizer (`CpuRasterizerMode.SparseStripRle`), retained `SparseStripScene` helpers on `GlacierGraphicsRenderer`, preserved `RasterizerMode` across resize, and aligned `Glacier.Polaris` (plus macOS `CAMetalLayer` + `CocoaWindow` event/key loop in `PR #25`).
+
 ## v2.0.1
 
 - Updated upstream `Glacier.Graphics` and `Glacier.Plot` NuGet package dependencies to `2.0.0`.
